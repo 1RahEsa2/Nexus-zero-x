@@ -1,0 +1,165 @@
+
+services:
+  # Main financial database
+  main_db:
+    image: postgres:16-alpine
+    container_name: nexus_main_db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${MAIN_DB_NAME}
+      POSTGRES_USER: ${MAIN_DB_USER}
+      POSTGRES_PASSWORD: ${MAIN_DB_PASSWORD}
+    ports:
+      - "127.0.0.1:5433:5432"
+    volumes:
+      - main_db_data:/var/lib/postgresql/data
+      - ./database/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+    networks:
+      - main_db_net
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - pg_isready -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  # Isolated recovery simulation database
+  sandbox_db:
+    image: postgres:16-alpine
+    container_name: nexus_sandbox_db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${SANDBOX_DB_NAME}
+      POSTGRES_USER: ${SANDBOX_DB_USER}
+      POSTGRES_PASSWORD: ${SANDBOX_DB_PASSWORD}
+    ports:
+      - "127.0.0.1:5434:5432"
+    volumes:
+      - sandbox_db_data:/var/lib/postgresql/data
+      - ./database/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+    networks:
+      - sandbox_db_net
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - pg_isready -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  # Payment mock microservice
+  payment_service:
+    build:
+      context: .
+      dockerfile: Dockerfile.mock-service
+    container_name: nexus_payment_service
+    restart: unless-stopped
+    command: uv run uvicorn nexus_zero_x.services.payment.app.main:app --host 0.0.0.0 --port 8000
+    environment:
+      SERVICE_NAME: payment-service
+      DATABASE_URL: postgresql://${MAIN_DB_USER}:${MAIN_DB_PASSWORD}@main_db:5432/${MAIN_DB_NAME}
+    ports:
+      - "127.0.0.1:8001:8000"
+    depends_on:
+      main_db:
+        condition: service_healthy
+    networks:
+      - app_net
+      - main_db_net
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  # Ledger mock microservice
+  ledger_service:
+    build:
+      context: .
+      dockerfile: Dockerfile.mock-service
+    container_name: nexus_ledger_service
+    restart: unless-stopped
+    command: uv run uvicorn nexus_zero_x.services.ledger.app.main:app --host 0.0.0.0 --port 8000
+    environment:
+      SERVICE_NAME: ledger-service
+      DATABASE_URL: postgresql://${MAIN_DB_USER}:${MAIN_DB_PASSWORD}@main_db:5432/${MAIN_DB_NAME}
+    ports:
+      - "127.0.0.1:8002:8000"
+    depends_on:
+      main_db:
+        condition: service_healthy
+    networks:
+      - app_net
+      - main_db_net
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  # LangGraph recovery agent (optional during development)
+  agent:
+    build:
+      context: .
+      dockerfile: Dockerfile.agent
+    container_name: nexus_agent
+    profiles:
+      - agent
+    restart: unless-stopped
+    environment:
+      MAIN_DATABASE_URL: postgresql://${MAIN_DB_USER}:${MAIN_DB_PASSWORD}@main_db:5432/${MAIN_DB_NAME}
+      SANDBOX_DATABASE_URL: postgresql://${SANDBOX_DB_USER}:${SANDBOX_DB_PASSWORD}@sandbox_db:5432/${SANDBOX_DB_NAME}
+      PAYMENT_SERVICE_URL: http://payment_service:8000
+      LEDGER_SERVICE_URL: http://ledger_service:8000
+      N8N_WEBHOOK_URL: ${N8N_WEBHOOK_URL:-}
+    depends_on:
+      main_db:
+        condition: service_healthy
+      sandbox_db:
+        condition: service_healthy
+      payment_service:
+        condition: service_healthy
+      ledger_service:
+        condition: service_healthy
+    networks:
+      - app_net
+      - main_db_net
+      - sandbox_db_net
+      - n8n_net
+
+volumes:
+  main_db_data:
+  sandbox_db_data:
+
+networks:
+  # General application communication
+  app_net:
+    driver: bridge
+
+  # Main financial database network
+  main_db_net:
+    driver: bridge
+    internal: true
+
+  # Isolated recovery sandbox network
+  sandbox_db_net:
+    driver: bridge
+    internal: true
+
+  # Reuse the network of the existing n8n container
+  n8n_net:
+    external: true
+    name: n8n_n8n-net
