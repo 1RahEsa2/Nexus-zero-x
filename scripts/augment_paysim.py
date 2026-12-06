@@ -8,6 +8,14 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from nexus_zero_x.common.enums import (
+    FailureType,
+    LedgerStatus,
+    PaymentStatus,
+    ServiceNode,
+    TransactionScenario,
+)
+
 
 # --------------------------------------------------
 # Configuration
@@ -82,10 +90,10 @@ def augment_data(df: pd.DataFrame) -> pd.DataFrame:
     # Assign simulation scenarios
     scenarios = rng.choice(
         [
-            "COMPLETED", #Payment succeeded, ledger posted. No recovery needed.
-            "PAYMENT_FAILED", #Payment failed, ledger entry not created.
-            "LEDGER_PENDING", #Payment succeeded, but ledger posting is pending.
-            "UNCERTAIN", #A timeout occurred; actual payment and ledger outcomes are unknown.
+            TransactionScenario.COMPLETED.value, #Payment succeeded, ledger posted. No recovery needed.
+            TransactionScenario.PAYMENT_FAILED.value, #Payment failed, ledger entry not created.
+            TransactionScenario.LEDGER_PENDING.value, #Payment succeeded, but ledger posting is pending.
+            TransactionScenario.UNCERTAIN.value, #A timeout occurred; actual payment and ledger outcomes are unknown.
         ],
         size=row_count,
         p=[0.80, 0.05, 0.10, 0.05],
@@ -98,29 +106,29 @@ def augment_data(df: pd.DataFrame) -> pd.DataFrame:
 
     for scenario in scenarios:
 
-        if scenario == "COMPLETED":
-            payment_status.append("SUCCEEDED")
-            ledger_status.append("POSTED")
+        if scenario == TransactionScenario.COMPLETED.value:
+            payment_status.append(PaymentStatus.SUCCEEDED)
+            ledger_status.append(LedgerStatus.POSTED)
             failure_types.append(None)
             recovery_required.append(False)
 
-        elif scenario == "PAYMENT_FAILED":
-            payment_status.append("FAILED")
-            ledger_status.append("NOT_CREATED")
-            failure_types.append("PAYMENT_SERVICE_ERROR")
+        elif scenario == TransactionScenario.PAYMENT_FAILED.value:
+            payment_status.append(PaymentStatus.FAILED)
+            ledger_status.append(LedgerStatus.NOT_CREATED)
+            failure_types.append(FailureType.PAYMENT_SERVICE_ERROR)
             recovery_required.append(False)
 
-        elif scenario == "LEDGER_PENDING":
-            payment_status.append("SUCCEEDED")
-            ledger_status.append("PENDING")
-            failure_types.append("LEDGER_POSTING_FAILURE")
+        elif scenario == TransactionScenario.LEDGER_PENDING.value:
+            payment_status.append(PaymentStatus.SUCCEEDED)
+            ledger_status.append(LedgerStatus.PENDING)
+            failure_types.append(FailureType.LEDGER_POSTING_FAILURE)
             recovery_required.append(True)
 
         else:
             # Observed status is unknown because of a timeout.
-            payment_status.append("UNKNOWN")
-            ledger_status.append("UNKNOWN")
-            failure_types.append("NETWORK_TIMEOUT")
+            payment_status.append(PaymentStatus.UNKNOWN)
+            ledger_status.append(LedgerStatus.UNKNOWN)
+            failure_types.append(FailureType.NETWORK_TIMEOUT)
             recovery_required.append(True)
 
     result["transaction_state"] = scenarios
@@ -129,24 +137,30 @@ def augment_data(df: pd.DataFrame) -> pd.DataFrame:
 
     # Service instances
     result["payment_service_node"] = rng.choice(
-        ["payment-01", "payment-02"],
+        [
+            ServiceNode.PAYMENT_01.value,
+            ServiceNode.PAYMENT_02.value,
+        ],
         size=row_count,
     )
 
     result["ledger_service_node"] = rng.choice(
-        ["ledger-01", "ledger-02"],
+        [
+            ServiceNode.LEDGER_01.value,
+            ServiceNode.LEDGER_02.value,
+        ],
         size=row_count,
     )
 
     # Retry metadata
     result["retry_count"] = [
-        0 if scenario == "COMPLETED"
+        0 if scenario == TransactionScenario.COMPLETED.value
         else int(rng.integers(0, 3))
         for scenario in scenarios
     ]
 
     # A failure was injected for every non-completed scenario.
-    result["failure_injected"] = scenarios != "COMPLETED"
+    result["failure_injected"] = scenarios != TransactionScenario.COMPLETED.value
 
     result["failure_type"] = failure_types
 

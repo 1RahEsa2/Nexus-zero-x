@@ -1,22 +1,32 @@
 import asyncio
 import csv
 import os
+import sys
 from pathlib import Path
 from decimal import Decimal
 from datetime import datetime
 
 import asyncpg
 
+# Ensure the src package is importable when running this script directly.
+_SRC_PATH = Path(__file__).resolve().parents[1] / "src"
+if str(_SRC_PATH) not in sys.path:
+    sys.path.insert(0, str(_SRC_PATH))
+
+from nexus_zero_x.common.enums import (
+    TransactionScenario,
+    TransactionStatus,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 CSV_FILE = ROOT / "data" / "processed" / "paysim_augmented.csv"
 ENV_FILE = ROOT / ".env"
 
 STATUS_MAP = {
-    "COMPLETED": "COMPLETED",
-    "PAYMENT_FAILED": "FAILED",
-    "LEDGER_PENDING": "PROCESSING",
-    "UNCERTAIN": "UNCERTAIN",
+    TransactionScenario.COMPLETED.value: TransactionStatus.COMPLETED.value,
+    TransactionScenario.PAYMENT_FAILED.value: TransactionStatus.FAILED.value,
+    TransactionScenario.LEDGER_PENDING.value: TransactionStatus.PROCESSING.value,
+    TransactionScenario.UNCERTAIN.value: TransactionStatus.UNCERTAIN.value,
 }
 
 def load_env():
