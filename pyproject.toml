@@ -3,7 +3,7 @@
 name = "nexus-zero-x"
 version = "0.1.0"
 description = "Autonomous financial recovery agent for investigating and recovering inconsistent transactions"
-readme = "README.md"
+
 requires-python = ">=3.13,<3.14"
 dependencies = [
     "fastapi>=0.115.0",

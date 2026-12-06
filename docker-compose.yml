@@ -9,8 +9,6 @@ services:
       POSTGRES_DB: ${MAIN_DB_NAME}
       POSTGRES_USER: ${MAIN_DB_USER}
       POSTGRES_PASSWORD: ${MAIN_DB_PASSWORD}
-    ports:
-      - "127.0.0.1:5433:5432"
     volumes:
       - main_db_data:/var/lib/postgresql/data
       - ./database/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
@@ -34,8 +32,6 @@ services:
       POSTGRES_DB: ${SANDBOX_DB_NAME}
       POSTGRES_USER: ${SANDBOX_DB_USER}
       POSTGRES_PASSWORD: ${SANDBOX_DB_PASSWORD}
-    ports:
-      - "127.0.0.1:5434:5432"
     volumes:
       - sandbox_db_data:/var/lib/postgresql/data
       - ./database/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
@@ -60,7 +56,7 @@ services:
     command: uv run uvicorn nexus_zero_x.services.payment.app.main:app --host 0.0.0.0 --port 8000
     environment:
       SERVICE_NAME: payment-service
-      DATABASE_URL: postgresql://${MAIN_DB_USER}:${MAIN_DB_PASSWORD}@main_db:5432/${MAIN_DB_NAME}
+      DATABASE_URL: postgresql+asyncpg://${MAIN_DB_USER}:${MAIN_DB_PASSWORD}@main_db:5432/${MAIN_DB_NAME}
     ports:
       - "127.0.0.1:8001:8000"
     depends_on:
@@ -90,7 +86,7 @@ services:
     command: uv run uvicorn nexus_zero_x.services.ledger.app.main:app --host 0.0.0.0 --port 8000
     environment:
       SERVICE_NAME: ledger-service
-      DATABASE_URL: postgresql://${MAIN_DB_USER}:${MAIN_DB_PASSWORD}@main_db:5432/${MAIN_DB_NAME}
+      DATABASE_URL: postgresql+asyncpg://${MAIN_DB_USER}:${MAIN_DB_PASSWORD}@main_db:5432/${MAIN_DB_NAME}
     ports:
       - "127.0.0.1:8002:8000"
     depends_on:
@@ -120,8 +116,8 @@ services:
       - agent
     restart: unless-stopped
     environment:
-      MAIN_DATABASE_URL: postgresql://${MAIN_DB_USER}:${MAIN_DB_PASSWORD}@main_db:5432/${MAIN_DB_NAME}
-      SANDBOX_DATABASE_URL: postgresql://${SANDBOX_DB_USER}:${SANDBOX_DB_PASSWORD}@sandbox_db:5432/${SANDBOX_DB_NAME}
+      MAIN_DATABASE_URL: postgresql+asyncpg://${MAIN_DB_USER}:${MAIN_DB_PASSWORD}@main_db:5432/${MAIN_DB_NAME}
+      SANDBOX_DATABASE_URL: postgresql+asyncpg://${MAIN_DB_USER}:${MAIN_DB_PASSWORD}@main_db:5432/${MAIN_DB_NAME}
       PAYMENT_SERVICE_URL: http://payment_service:8000
       LEDGER_SERVICE_URL: http://ledger_service:8000
       N8N_WEBHOOK_URL: ${N8N_WEBHOOK_URL:-}
@@ -139,6 +135,29 @@ services:
       - main_db_net
       - sandbox_db_net
       - n8n_net
+
+  # Temporary Docker loade
+  data_loader:
+    build:
+      context: .
+      dockerfile: Dockerfile.mock-service
+    container_name: nexus_data_loader
+    command: uv run python scripts/load_paysim.py
+    env_file:
+      - .env
+    environment:
+      MAIN_DB_HOST: main_db
+      MAIN_DB_PORT: 5432
+    volumes:
+      - ./data:/app/data:ro
+      - ./scripts:/app/scripts:ro
+    depends_on:
+      main_db:
+        condition: service_healthy
+    networks:
+      - main_db_net
+    profiles:
+      - tools
 
 volumes:
   main_db_data:

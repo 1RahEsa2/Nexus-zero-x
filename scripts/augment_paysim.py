@@ -1,3 +1,7 @@
+"""
+ransforming the original PaySim dataset into an augmented dataset
+that simulates payment-system operations and failures for Nexus Zero X.
+"""
 
 from pathlib import Path
 
@@ -14,29 +18,38 @@ OUTPUT_FILE = Path("data/processed/paysim_augmented.csv")
 
 RANDOM_SEED = 42
 
-# All timestamps are simulated, not actual transaction dates.
 SIMULATION_START = pd.Timestamp("2026-01-01T00:00:00Z")
 
 
 # --------------------------------------------------
-# Load source data
+# Load and validate source data
 # --------------------------------------------------
 
 def load_data() -> pd.DataFrame:
     if not INPUT_FILE.exists():
-        raise FileNotFoundError(
-            f"Input file not found: {INPUT_FILE}"
-        )
+        raise FileNotFoundError(f"Input file not found: {INPUT_FILE}")
 
     df = pd.read_csv(INPUT_FILE)
 
     if df.empty:
         raise ValueError("The input CSV is empty.")
 
-    if "step" not in df.columns:
-        raise ValueError(
-            "Expected PaySim column 'step' was not found."
-        )
+    required_columns = ["step"]
+
+    missing_columns = [
+        col for col in required_columns if col not in df.columns
+    ]
+
+    if missing_columns:
+        raise ValueError(f"Missing required columns: {missing_columns}")
+
+    df["step"] = pd.to_numeric(df["step"], errors="coerce")
+
+    if df["step"].isna().any():
+        raise ValueError("Column 'step' contains missing or invalid values.")
+
+    if (df["step"] < 0).any():
+        raise ValueError("Column 'step' cannot contain negative values.")
 
     return df
 
@@ -51,30 +64,28 @@ def augment_data(df: pd.DataFrame) -> pd.DataFrame:
     result = df.copy()
     row_count = len(result)
 
-    # Unique, deterministic IDs based on row position.
+    # Deterministic identifiers
     transaction_ids = [
         f"PS-{i:06d}" for i in range(1, row_count + 1)
     ]
 
     result["transaction_id"] = transaction_ids
+
     result["idempotency_key"] = [
-        f"idem-{transaction_id}"
-        for transaction_id in transaction_ids
-    ]
-    result["correlation_id"] = [
-        f"corr-{transaction_id}"
-        for transaction_id in transaction_ids
+        f"idem-{transaction_id}" for transaction_id in transaction_ids
     ]
 
-    # Assign operational scenarios.
-    # These probabilities are simulation assumptions,
-    # not probabilities inferred from PaySim.
+    result["correlation_id"] = [
+        f"corr-{transaction_id}" for transaction_id in transaction_ids
+    ]
+
+    # Assign simulation scenarios
     scenarios = rng.choice(
         [
-            "COMPLETED",
-            "PAYMENT_FAILED",
-            "LEDGER_PENDING",
-            "UNCERTAIN",
+            "COMPLETED", #Payment succeeded, ledger posted. No recovery needed.
+            "PAYMENT_FAILED", #Payment failed, ledger entry not created.
+            "LEDGER_PENDING", #Payment succeeded, but ledger posting is pending.
+            "UNCERTAIN", #A timeout occurred; actual payment and ledger outcomes are unknown.
         ],
         size=row_count,
         p=[0.80, 0.05, 0.10, 0.05],
@@ -86,6 +97,7 @@ def augment_data(df: pd.DataFrame) -> pd.DataFrame:
     recovery_required = []
 
     for scenario in scenarios:
+
         if scenario == "COMPLETED":
             payment_status.append("SUCCEEDED")
             ledger_status.append("POSTED")
@@ -104,7 +116,8 @@ def augment_data(df: pd.DataFrame) -> pd.DataFrame:
             failure_types.append("LEDGER_POSTING_FAILURE")
             recovery_required.append(True)
 
-        else:  # UNCERTAIN
+        else:
+            # Observed status is unknown because of a timeout.
             payment_status.append("UNKNOWN")
             ledger_status.append("UNKNOWN")
             failure_types.append("NETWORK_TIMEOUT")
@@ -114,7 +127,7 @@ def augment_data(df: pd.DataFrame) -> pd.DataFrame:
     result["payment_service_status"] = payment_status
     result["ledger_service_status"] = ledger_status
 
-    # Simulated service instances.
+    # Service instances
     result["payment_service_node"] = rng.choice(
         ["payment-01", "payment-02"],
         size=row_count,
@@ -125,34 +138,34 @@ def augment_data(df: pd.DataFrame) -> pd.DataFrame:
         size=row_count,
     )
 
-    # Operational metadata.
+    # Retry metadata
     result["retry_count"] = [
         0 if scenario == "COMPLETED"
         else int(rng.integers(0, 3))
         for scenario in scenarios
     ]
 
-    result["failure_injected"] = [
-        scenario != "COMPLETED"
-        for scenario in scenarios
-    ]
+    # A failure was injected for every non-completed scenario.
+    result["failure_injected"] = scenarios != "COMPLETED"
 
     result["failure_type"] = failure_types
 
-    # We are not creating duplicate rows in this stage.
-    # Duplicate scenarios can be added in a later test dataset.
+    # Duplicate scenarios will be introduced in a later stage.
     result["duplicate_of"] = None
 
     result["recovery_required"] = recovery_required
 
-    # Original PaySim transactions are not synthetic.
-    result["is_synthetic"] = False
+    # PaySim is itself a synthetic dataset.
+    result["is_synthetic"] = True
 
-    # PaySim's step represents an hourly simulation step.
+    # No additional transaction rows have been generated yet.
+    result["is_generated_transaction"] = False
+
+    # Generate simulated timestamps.
     result["simulation_timestamp"] = (
         SIMULATION_START
         + pd.to_timedelta(result["step"], unit="h")
-    ).astype(str)
+    ).dt.strftime("%Y-%m-%dT%H:%M:%SZ")
 
     return result
 
@@ -162,10 +175,11 @@ def augment_data(df: pd.DataFrame) -> pd.DataFrame:
 # --------------------------------------------------
 
 def main() -> None:
-    OUTPUT_FILE.parent.mkdir(parents=True, exist_ok=True)
-
     df = load_data()
+
     augmented = augment_data(df)
+
+    OUTPUT_FILE.parent.mkdir(parents=True, exist_ok=True)
 
     augmented.to_csv(OUTPUT_FILE, index=False)
 
@@ -180,6 +194,9 @@ def main() -> None:
 
     print("\nRecovery-required transactions:")
     print(augmented["recovery_required"].sum())
+
+    print("\nFailure-injected transactions:")
+    print(augmented["failure_injected"].sum())
 
     print("\nMissing values in added metadata:")
     metadata_columns = [
@@ -197,6 +214,7 @@ def main() -> None:
         "duplicate_of",
         "recovery_required",
         "is_synthetic",
+        "is_generated_transaction",
         "simulation_timestamp",
     ]
 

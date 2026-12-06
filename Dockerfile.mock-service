@@ -13,8 +13,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 WORKDIR /app
 
 # Copy project dependency files
+#COPY pyproject.toml uv.lock ./
 COPY pyproject.toml uv.lock README.md ./
-
 # Copy the shared Python package
 COPY src/ ./src/
 

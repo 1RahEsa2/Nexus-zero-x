@@ -315,3 +315,174 @@ The project is being developed incrementally.
 **Project:** Nexus Zero X  
 **Purpose:** Autonomous Financial Recovery  
 **Development:** Ongoing
+
+---------------
+### Checking Database Tables
+
+To list all tables in the main PostgreSQL database:
+
+1. Open a shell inside the database container:
+
+   ```powershell
+   docker compose exec main_db sh
+   ```
+
+2. Connect to PostgreSQL:
+
+   ```sh
+   psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"
+   ```
+
+3. List all tables:
+
+   ```sql
+   \dt
+   ```
+
+4. Exit PostgreSQL:
+
+   ```sql
+   \q
+   ```
+
+To check the sandbox database, repeat the same steps using:
+
+```powershell
+docker compose exec sandbox_db sh
+```
+
+**Expected tables:**
+- `accounts`
+- `transactions`
+- `ledger_entries`
+- `audit_logs`
+- `recovery_records`
+
+**Note:** `\dt` is a PostgreSQL `psql` meta-command, so execute it inside the interactive PostgreSQL terminal, not directly as SQL.
+
+
+## Loading PaySim Data into PostgreSQL
+
+The project uses an augmented PaySim dataset stored at:
+
+```text
+data/processed/paysim_augmented.csv
+```
+
+The dataset contains 500 transactions, including simulated payment failures, pending ledger operations, and uncertain transaction states.
+
+### Prerequisites
+
+Before loading the data:
+
+- Docker Desktop must be running.
+- The PostgreSQL containers must be running and healthy.
+- The `.env` file must contain the main database credentials.
+- The CSV file must exist at the path above.
+
+### 1. Start the Main Database
+
+From the project root:
+
+```powershell
+docker compose up -d main_db
+```
+
+Check its status:
+
+```powershell
+docker compose ps
+```
+
+Wait until `main_db` reports `healthy`.
+
+### 2. Load the Dataset
+
+Run the following command:
+
+```powershell
+docker compose --profile tools run --rm data_loader
+```
+
+This command:
+
+- Builds the loader image if necessary.
+- Creates a temporary loader container.
+- Connects to PostgreSQL through the internal Docker network.
+- Reads the augmented CSV.
+- Inserts account records and transactions.
+- Removes the temporary container after execution.
+
+The loader connects using the Docker service hostname:
+
+```text
+Host: main_db
+Port: 5432
+```
+
+No PostgreSQL host port needs to be exposed.
+
+### 3. Verify the Imported Data
+
+Open the main database shell:
+
+```powershell
+docker compose exec main_db sh
+```
+
+Connect to PostgreSQL:
+
+```sh
+psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"
+```
+
+Check the number of transactions:
+
+```sql
+SELECT COUNT(*) FROM transactions;
+```
+
+Check the number of accounts:
+
+```sql
+SELECT COUNT(*) FROM accounts;
+```
+
+Check the distribution of transaction scenarios:
+
+```sql
+SELECT simulation_scenario, COUNT(*)
+FROM transactions
+GROUP BY simulation_scenario
+ORDER BY simulation_scenario;
+```
+
+Exit PostgreSQL:
+
+```sql
+\q
+```
+
+Then exit the container shell:
+
+```sh
+exit
+```
+
+### Expected Initial Results
+
+| Item | Expected count |
+|---|---:|
+| CSV transactions | 500 |
+| Unique accounts | 796 |
+| Database transactions | 500 |
+| Database accounts | 796 |
+
+### Important Notes
+
+- The loader uses `ON CONFLICT (transaction_id) DO NOTHING` to avoid inserting duplicate transactions when rerun.
+- Account balances are initialized to `0` as placeholders. Original PaySim balance snapshots are preserved in the transaction records.
+- Ledger entries are not generated during initial data loading.
+- The loader runs inside Docker and accesses PostgreSQL through `main_db_net`, which remains isolated using `internal: true`.
+- Database credentials are supplied through Docker Compose's `env_file` configuration. The `.env` file itself is not copied into the container.
+- Never run `docker compose down -v` when you want to preserve database volumes.
