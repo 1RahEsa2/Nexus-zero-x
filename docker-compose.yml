@@ -115,6 +115,9 @@ services:
     profiles:
       - agent
     restart: unless-stopped
+    volumes:
+      - ./scripts:/app/scripts:ro
+      - ./src:/app/src:ro
     environment:
       MAIN_DATABASE_URL: postgresql+asyncpg://${MAIN_DB_USER}:${MAIN_DB_PASSWORD}@main_db:5432/${MAIN_DB_NAME}
       SANDBOX_DATABASE_URL: postgresql+asyncpg://${MAIN_DB_USER}:${MAIN_DB_PASSWORD}@main_db:5432/${MAIN_DB_NAME}

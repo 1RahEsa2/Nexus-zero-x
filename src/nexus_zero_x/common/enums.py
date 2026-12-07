@@ -127,3 +127,46 @@ class RecoveryStatus(str, Enum):
     APPLIED = "APPLIED"
     FAILED = "FAILED"
 
+
+class ClassificationType(str, Enum):
+    """Canonical transaction classifications produced by the recovery agent."""
+
+    HEALTHY = "HEALTHY"
+    PAYMENT_FAILURE = "PAYMENT_FAILURE"
+    LEDGER_FAILURE = "LEDGER_FAILURE"
+    UNCERTAIN = "UNCERTAIN"
+    INCONSISTENT = "INCONSISTENT"
+    UNKNOWN = "UNKNOWN"
+
+class RecoveryAction(str, Enum):
+    """Actions the recovery agent may recommend."""
+    NO_ACTION = "NO_ACTION"
+    POST_LEDGER_ENTRY = "POST_LEDGER_ENTRY"
+    VERIFY_PAYMENT_STATUS = "VERIFY_PAYMENT_STATUS"
+    MANUAL_REVIEW = "MANUAL_REVIEW"
+
+class AgentMessage(str, Enum):
+    """Centralized messages used by the recovery agent."""
+
+    MISSING_TRANSACTION_ID = "Missing transaction_id in agent state."
+    TRANSACTION_NOT_FOUND = "Transaction not found: {transaction_id}"
+    MISSING_CLASSIFICATION = "Cannot propose recovery without classification."
+
+    HEALTHY_TRANSACTION = (
+        "Transaction is consistent; no recovery is needed."
+    )
+    PAYMENT_FAILED = (
+        "Payment failed and no ledger entry was created."
+    )
+    LEDGER_POSTING_PENDING = (
+        "Payment succeeded but ledger posting is pending."
+    )
+    PAYMENT_OUTCOME_UNKNOWN = (
+        "Payment outcome must be verified before any recovery attempt."
+    )
+    INCONSISTENT_TRANSACTION = (
+        "Transaction statuses are inconsistent and require investigation."
+    )
+    UNKNOWN_CLASSIFICATION = (
+        "Transaction classification is unknown."
+    )

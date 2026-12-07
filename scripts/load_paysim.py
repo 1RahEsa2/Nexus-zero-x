@@ -1,6 +1,5 @@
 import asyncio
 import csv
-import os
 import sys
 from pathlib import Path
 from decimal import Decimal
@@ -17,10 +16,10 @@ from nexus_zero_x.common.enums import (
     TransactionScenario,
     TransactionStatus,
 )
+from nexus_zero_x.core.config import settings
 
 ROOT = Path(__file__).resolve().parents[1]
 CSV_FILE = ROOT / "data" / "processed" / "paysim_augmented.csv"
-ENV_FILE = ROOT / ".env"
 
 STATUS_MAP = {
     TransactionScenario.COMPLETED.value: TransactionStatus.COMPLETED.value,
@@ -29,27 +28,6 @@ STATUS_MAP = {
     TransactionScenario.UNCERTAIN.value: TransactionStatus.UNCERTAIN.value,
 }
 
-def load_env():
-    """Load local environment variables when the .env file exists.
-
-    Docker Compose injects variables through env_file, so reading
-    the physical .env file is optional inside containers.
-    """
-    if not ENV_FILE.exists():
-        return
-
-    for line in ENV_FILE.read_text(encoding="utf-8").splitlines():
-        line = line.strip()
-
-        if not line or line.startswith("#") or "=" not in line:
-            continue
-
-        key, value = line.split("=", 1)
-        os.environ.setdefault(
-            key.strip(),
-            value.strip().strip('"').strip("'")
-        )
-        
 def to_bool(value):
     return str(value).strip().lower() in ("true", "1", "yes")
 
@@ -59,14 +37,12 @@ def to_decimal(value):
 
 
 async def main():
-    load_env()
-
     connection = await asyncpg.connect(
-        host=os.getenv("MAIN_DB_HOST", "main_db"),
-        port=int(os.getenv("MAIN_DB_PORT", "5432")),
-        database=os.environ["MAIN_DB_NAME"],
-        user=os.environ["MAIN_DB_USER"],
-        password=os.environ["MAIN_DB_PASSWORD"],
+        host=settings.main_db_host,
+        port=settings.main_db_port,
+        database=settings.main_db_name,
+        user=settings.main_db_user,
+        password=settings.main_db_password,
     )
 
     try:
