@@ -23,6 +23,7 @@ from nexus_zero_x.common.enums import (
 class InvestigationInput(BaseModel):
     """Validated input required to start a transaction investigation."""
 
+    # Prevent passing any field not define in the model 
     model_config = ConfigDict(extra="forbid")
 
     transaction_id: str = Field(min_length=1)
@@ -100,3 +101,36 @@ class RecoveryAgentState(TypedDict, total=False):
     classification: ClassificationResult | None
     recovery_proposal: RecoveryProposal | None
     errors: Annotated[list[str], add]
+
+
+
+class SandboxSimulationRequest(BaseModel):
+    """Request to simulate a proposed recovery action."""
+    model_config = ConfigDict(extra="forbid")
+
+    transaction_id: str = Field(min_length=1)
+    action: RecoveryAction
+    correlation_id: str | None = None
+
+
+class InvariantResult(BaseModel):
+    """Result of checking one financial invariant."""
+    model_config = ConfigDict(extra="forbid")
+
+    name: str
+    passed: bool
+    details: str
+
+
+class SandboxSimulationResult(BaseModel):
+    """Validated result returned by the sandbox."""
+    model_config = ConfigDict(extra="forbid")
+
+    simulation_id: str
+    success: bool
+    before_state: TransactionSnapshot | None = None
+    after_state: TransactionSnapshot | None = None
+    invariant_results: list[InvariantResult] = Field(
+        default_factory=list
+    )
+    error: str | None = None
