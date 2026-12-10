@@ -32,6 +32,16 @@ class Settings(BaseSettings):
     sandbox_db_host: str = Field(default="sandbox_db")
     sandbox_db_port: int = Field(default=5432)
 
+    # Restricted database credentials
+    payment_db_user: str
+    payment_db_password: str
+
+    ledger_db_user: str
+    ledger_db_password: str
+
+    agent_db_user: str
+    agent_db_password: str
+
     # --- Timezone ---
     tz: str = Field(default="Asia/Amman")
 

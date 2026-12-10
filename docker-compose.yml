@@ -9,9 +9,13 @@ services:
       POSTGRES_DB: ${MAIN_DB_NAME}
       POSTGRES_USER: ${MAIN_DB_USER}
       POSTGRES_PASSWORD: ${MAIN_DB_PASSWORD}
+      PAYMENT_DB_PASSWORD: ${PAYMENT_DB_PASSWORD:?PAYMENT_DB_PASSWORD is required}
+      LEDGER_DB_PASSWORD: ${LEDGER_DB_PASSWORD:?LEDGER_DB_PASSWORD is required}
+      AGENT_DB_PASSWORD: ${AGENT_DB_PASSWORD:?AGENT_DB_PASSWORD is required}
     volumes:
       - main_db_data:/var/lib/postgresql/data
       - ./database/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+      - ./database/permissions/roles.sql:/opt/nexus/roles.sql:ro
     networks:
       - main_db_net
     healthcheck:
@@ -56,7 +60,11 @@ services:
     command: uv run uvicorn nexus_zero_x.services.payment.app.main:app --host 0.0.0.0 --port 8000
     environment:
       SERVICE_NAME: payment-service
-      DATABASE_URL: postgresql+asyncpg://${MAIN_DB_USER}:${MAIN_DB_PASSWORD}@main_db:5432/${MAIN_DB_NAME}
+      PAYMENT_DB_USER: ${PAYMENT_DB_USER}
+      PAYMENT_DB_PASSWORD: ${PAYMENT_DB_PASSWORD}
+      MAIN_DB_HOST: main_db
+      MAIN_DB_PORT: 5432
+      MAIN_DB_NAME: ${MAIN_DB_NAME}
     ports:
       - "127.0.0.1:8001:8000"
     depends_on:
@@ -85,8 +93,13 @@ services:
     restart: unless-stopped
     command: uv run uvicorn nexus_zero_x.services.ledger.app.main:app --host 0.0.0.0 --port 8000
     environment:
-      SERVICE_NAME: ledger-service
-      DATABASE_URL: postgresql+asyncpg://${MAIN_DB_USER}:${MAIN_DB_PASSWORD}@main_db:5432/${MAIN_DB_NAME}
+      SERVICE_NAME: ledger-service      
+      SERVICE_NAME: payment-service
+      PAYMENT_DB_USER: ${LEDGER_DB_USER}
+      PAYMENT_DB_PASSWORD: ${LEDGER_DB_PASSWORD}
+      MAIN_DB_HOST: main_db
+      MAIN_DB_PORT: 5432
+      MAIN_DB_NAME: ${MAIN_DB_NAME}
     ports:
       - "127.0.0.1:8002:8000"
     depends_on:
@@ -121,8 +134,19 @@ services:
       - ./scripts:/app/scripts:ro
       - ./src:/app/src:ro
     environment:
-      MAIN_DATABASE_URL: postgresql+asyncpg://${MAIN_DB_USER}:${MAIN_DB_PASSWORD}@main_db:5432/${MAIN_DB_NAME}
-      SANDBOX_DATABASE_URL: postgresql+asyncpg://${MAIN_DB_USER}:${MAIN_DB_PASSWORD}@main_db:5432/${MAIN_DB_NAME}
+      AGENT_DB_USER: ${AGENT_DB_USER}
+      AGENT_DB_PASSWORD: ${AGENT_DB_PASSWORD}
+
+      MAIN_DB_HOST: main_db
+      MAIN_DB_PORT: 5432
+      MAIN_DB_NAME: ${MAIN_DB_NAME}
+      
+      SANDBOX_DB_HOST: sandbox_db
+      SANDBOX_DB_PORT: 5432
+      SANDBOX_DB_NAME: ${SANDBOX_DB_NAME}
+      SANDBOX_DB_USER: ${SANDBOX_DB_USER}
+      SANDBOX_DB_PASSWORD: ${SANDBOX_DB_PASSWORD}
+
       PAYMENT_SERVICE_URL: http://payment_service:8000
       LEDGER_SERVICE_URL: http://ledger_service:8000
       N8N_WEBHOOK_URL: ${N8N_WEBHOOK_URL:-}

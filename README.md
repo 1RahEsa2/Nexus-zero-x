@@ -486,3 +486,10 @@ exit
 - The loader runs inside Docker and accesses PostgreSQL through `main_db_net`, which remains isolated using `internal: true`.
 - Database credentials are supplied through Docker Compose's `env_file` configuration. The `.env` file itself is not copied into the container.
 - Never run `docker compose down -v` when you want to preserve database volumes.
+
+
+
+
+
+notes you can run this command to generate randomly robust password 
+python -c "import secrets, string; print(''.join(secrets.choice(string.ascii_letters + string.digits) for _ in range(32)))"
