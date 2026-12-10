@@ -18,3 +18,4 @@ async def health():
         service=settings.service_name or ServiceName.PAYMENT,
         status=HealthStatus.HEALTHY,
     )
+

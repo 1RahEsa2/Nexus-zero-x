@@ -6,6 +6,9 @@ from decimal import Decimal
 from operator import add
 from typing import Annotated, Any, TypedDict
 
+from langchain_core.messages import AnyMessage
+from langgraph.graph.message import add_messages
+
 from pydantic import BaseModel, ConfigDict, Field
 
 from nexus_zero_x.common.enums import (
@@ -31,27 +34,56 @@ class InvestigationInput(BaseModel):
     correlation_id: str | None = None
 
 
+
 class TransactionSnapshot(BaseModel):
-    """Validated snapshot of the transaction data retrieved from the database."""
+    """Complete transaction snapshot used for recovery investigation."""
+    
+    model_config = ConfigDict(extra="forbid")   
 
-    model_config = ConfigDict(extra="forbid")
-
+    # Core transaction information
     transaction_id: str
     sender_id: str
     receiver_id: str
     amount: Decimal
     status: TransactionStatus
 
-    correlation_id: str | None = None
-    simulation_scenario: TransactionScenario | None = None
+    # Original PaySim information
+    paysim_step: int | None = None
+    paysim_type: str | None = None
+    old_balance_orig: Decimal | None = None
+    new_balance_orig: Decimal | None = None
+    old_balance_dest: Decimal | None = None
+    new_balance_dest: Decimal | None = None
+    is_fraud: bool = False
 
+    # Payment and Ledger information
     payment_service_status: PaymentStatus | None = None
     ledger_service_status: LedgerStatus | None = None
 
-    retry_count: int = Field(default=0, ge=0)
+    # Idempotency and tracing
+    idempotency_key: str | None = None
+    correlation_id: str | None = None
+
+    # Failure and retry information
+    simulation_scenario: TransactionScenario | None = None
     failure_injected: bool = False
     failure_type: FailureType | None = None
+    retry_count: int = 0
     recovery_required: bool = False
+
+    # Service-node information
+    payment_service_node: str | None = None
+    ledger_service_node: str | None = None
+
+    # Duplicate and dataset metadata
+    duplicate_of: str | None = None
+    is_synthetic: bool = True
+    is_generated_transaction: bool = False
+
+    # Timestamps
+    simulation_timestamp: datetime | None = None
+    created_at: datetime | None = None
+    updated_at: datetime | None = None
 
 
 class AuditEvent(BaseModel):
@@ -59,10 +91,12 @@ class AuditEvent(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
+    log_id: int
+    transaction_id: str
     service_name: str
     event_type: str
     severity: AuditSeverity
-    actor: str | None = None
+    actor: str 
     message: str
     details: dict[str, Any] = Field(default_factory=dict)
     created_at: datetime
@@ -101,6 +135,9 @@ class RecoveryAgentState(TypedDict, total=False):
     classification: ClassificationResult | None
     recovery_proposal: RecoveryProposal | None
     errors: Annotated[list[str], add]
+
+    messages: Annotated[list[AnyMessage], add_messages]
+    agent_iterations: int
 
 
 

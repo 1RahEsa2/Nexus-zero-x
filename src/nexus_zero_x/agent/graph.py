@@ -12,6 +12,13 @@ from nexus_zero_x.agent.nodes import (
 )
 from nexus_zero_x.agent.state import RecoveryAgentState
 
+from langgraph.prebuilt import ToolNode
+from langchain_core.messages import AIMessage
+
+from nexus_zero_x.agent.constants import MAX_AGENT_ITERATIONS
+from nexus_zero_x.agent.nodes import reason_about_incident
+from nexus_zero_x.agent.tools import INVESTIGATION_TOOLS
+
 
 def route_after_investigation(
     state: RecoveryAgentState,
@@ -49,3 +56,56 @@ def build_graph():
 
 
 recovery_graph = build_graph()
+
+
+def route_after_reasoning(state: RecoveryAgentState) -> Literal["tools", "end", "limit"]:
+    """Choose whether to execute a tool, finish, or stop at the iteration limit."""
+
+    last_message = state["messages"][-1]
+
+    if not isinstance(last_message, AIMessage) or not last_message.tool_calls:
+        return "end"
+
+    if state.get("agent_iterations", 0) >= MAX_AGENT_ITERATIONS:
+        return "limit"
+
+    return "tools"
+
+
+def stop_at_iteration_limit(state: RecoveryAgentState) -> dict:
+    """Record that the agent reached its maximum reasoning iterations."""
+
+    return {
+        "errors": ["Maximum agent reasoning iterations reached."]
+    }
+
+def build_autonomous_graph():
+    """Build the bounded autonomous investigation workflow."""
+
+    tools = INVESTIGATION_TOOLS
+
+    builder = StateGraph(RecoveryAgentState)
+
+    builder.add_node("reason", reason_about_incident)
+    builder.add_node("tools", ToolNode(tools))
+    builder.add_node("iteration_limit", stop_at_iteration_limit)
+
+    builder.add_edge(START, "reason")
+
+    builder.add_conditional_edges(
+        "reason",
+        route_after_reasoning,
+        {
+            "tools": "tools",
+            "end": END,
+            "limit": "iteration_limit",
+        },
+    )
+
+    builder.add_edge("tools", "reason")
+    builder.add_edge("iteration_limit", END)
+
+    return builder.compile()
+
+
+autonomous_graph = build_autonomous_graph()

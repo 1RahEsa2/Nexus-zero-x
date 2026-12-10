@@ -114,6 +114,8 @@ services:
     container_name: nexus_agent
     profiles:
       - agent
+    env_file:
+      - .env
     restart: unless-stopped
     volumes:
       - ./scripts:/app/scripts:ro
