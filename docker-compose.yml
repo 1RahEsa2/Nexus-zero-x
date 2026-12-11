@@ -1,0 +1,282 @@
+{
+  "name": "nexus-final",
+  "services": {
+    "postgres": {
+      "image": "postgres:16",
+      "container_name": "nexus-final-postgres",
+      "environment": {
+        "POSTGRES_USER": "nexus_admin",
+        "POSTGRES_DB": "nexus_final_live",
+        "POSTGRES_PASSWORD": "${FINAL_ADMIN:?required}",
+        "AGENT": "${FINAL_AGENT:?required}",
+        "WORKER": "${FINAL_WORKER:?required}",
+        "PAYMENT": "${FINAL_PAYMENT:?required}",
+        "OBSERVER": "${FINAL_OBSERVER:?required}"
+      },
+      "volumes": [
+        "live:/var/lib/postgresql/data",
+        "./database/schema.sql:/docker-entrypoint-initdb.d/00-schema.sql:ro",
+        "./database/security/01-agent_permissions.sql:/docker-entrypoint-initdb.d/01-agent_permissions.sql:ro",
+        "./database/security/02-recovery_permissions.sql:/docker-entrypoint-initdb.d/02-recovery_permissions.sql:ro",
+        "./database/security/03-recovery_approvals.sql:/docker-entrypoint-initdb.d/03-recovery_approvals.sql:ro",
+        "./database/security/04-approval_permissions.sql:/docker-entrypoint-initdb.d/04-approval_permissions.sql:ro",
+        "./database/security/05-recovery_evidence.sql:/docker-entrypoint-initdb.d/05-recovery_evidence.sql:ro",
+        "./database/security/06-approval_function.sql:/docker-entrypoint-initdb.d/06-approval_function.sql:ro",
+        "./database/security/07-approval_integration.sql:/docker-entrypoint-initdb.d/07-approval_integration.sql:ro",
+        "./database/security/08-secure_recovery.sql:/docker-entrypoint-initdb.d/08-secure_recovery.sql:ro",
+        "./database/security/09-post_recovery_verification.sql:/docker-entrypoint-initdb.d/09-post_recovery_verification.sql:ro",
+        "./database/security/10-payment_permissions.sql:/docker-entrypoint-initdb.d/10-payment_permissions.sql:ro",
+        "./database/security/11-observer_permissions.sql:/docker-entrypoint-initdb.d/11-observer_permissions.sql:ro",
+        "./database/security/12-payment_receipts.sql:/docker-entrypoint-initdb.d/12-payment_receipts.sql:ro",
+        "./database/security/13-payment_metadata.sql:/docker-entrypoint-initdb.d/13-payment_metadata.sql:ro",
+        "./database/security/17-recovery_requests.sql:/docker-entrypoint-initdb.d/17-recovery_requests.sql:ro",
+        "./database/setup.sql:/docker-entrypoint-initdb.d/99-setup.sql:ro"
+      ],
+      "networks": [
+        "live"
+      ],
+      "healthcheck": {
+        "test": [
+          "CMD",
+          "pg_isready",
+          "-h",
+          "127.0.0.1",
+          "-U",
+          "nexus_admin",
+          "-d",
+          "nexus_final_live"
+        ],
+        "interval": "3s",
+        "timeout": "3s",
+        "retries": 30
+      }
+    },
+    "sandbox-db": {
+      "image": "postgres:16",
+      "container_name": "nexus-final-sandbox",
+      "environment": {
+        "POSTGRES_USER": "sandbox_admin",
+        "POSTGRES_DB": "nexus_final_sandbox",
+        "POSTGRES_PASSWORD": "${FINAL_SANDBOX:?required}"
+      },
+      "volumes": [
+        "sandbox:/var/lib/postgresql/data"
+      ],
+      "networks": [
+        "sandbox"
+      ],
+      "healthcheck": {
+        "test": [
+          "CMD",
+          "pg_isready",
+          "-h",
+          "127.0.0.1",
+          "-U",
+          "sandbox_admin",
+          "-d",
+          "nexus_final_sandbox"
+        ],
+        "interval": "3s",
+        "timeout": "3s",
+        "retries": 30
+      }
+    },
+    "payment-service": {
+      "image": "nexus-final-services:local",
+      "build": {
+        "context": ".",
+        "dockerfile": "Dockerfile.services"
+      },
+      "command": [
+        "uvicorn",
+        "nexus_zero_x.services.payment.app.main:app",
+        "--host",
+        "0.0.0.0",
+        "--port",
+        "8000"
+      ],
+      "ports": [
+        "127.0.0.1:18100:8000"
+      ],
+      "environment": {
+        "NEXUS_PAYMENT_PASSWORD": "${FINAL_PAYMENT:?required}"
+      },
+      "networks": [
+        "live",
+        "api"
+      ],
+      "depends_on": {
+        "postgres": {
+          "condition": "service_healthy"
+        }
+      },
+      "container_name": "nexus-final-payment"
+    },
+    "ledger-service": {
+      "image": "nexus-final-services:local",
+      "build": {
+        "context": ".",
+        "dockerfile": "Dockerfile.services"
+      },
+      "command": [
+        "uvicorn",
+        "nexus_zero_x.services.ledger.app.main:app",
+        "--host",
+        "0.0.0.0",
+        "--port",
+        "8000"
+      ],
+      "ports": [
+        "127.0.0.1:18101:8000"
+      ],
+      "environment": {
+        "OBSERVER_PASSWORD": "${FINAL_OBSERVER:?required}",
+        "LEDGER_API_KEY": "${FINAL_LEDGER_KEY:?required}"
+      },
+      "networks": [
+        "live",
+        "api"
+      ],
+      "depends_on": {
+        "postgres": {
+          "condition": "service_healthy"
+        }
+      }
+    },
+    "secure-recovery-service": {
+      "image": "nexus-final-services:local",
+      "build": {
+        "context": ".",
+        "dockerfile": "Dockerfile.services"
+      },
+      "command": [
+        "uvicorn",
+        "nexus_zero_x.services.recovery.api:app",
+        "--host",
+        "0.0.0.0",
+        "--port",
+        "8000"
+      ],
+      "ports": [
+        "127.0.0.1:18102:8000"
+      ],
+      "environment": {
+        "NEXUS_RECOVERY_PASSWORD": "${FINAL_WORKER:?required}",
+        "RECOVERY_API_KEY": "${FINAL_RECOVERY_KEY:?required}",
+        "RECOVERY_REQUEST_API_KEY": "${FINAL_RECOVERY_REQUEST_KEY:?required}"
+      },
+      "networks": [
+        "live",
+        "api"
+      ],
+      "depends_on": {
+        "postgres": {
+          "condition": "service_healthy"
+        }
+      }
+    },
+    "sandbox-app": {
+      "image": "nexus-final-services:local",
+      "profiles": [
+        "tools"
+      ],
+      "networks": [
+        "sandbox"
+      ],
+      "environment": {
+        "SANDBOX_PASSWORD": "${FINAL_SANDBOX:?required}"
+      }
+    },
+    "recovery-worker": {
+      "image": "postgres:16",
+      "profiles": [
+        "tools"
+      ],
+      "networks": [
+        "live"
+      ],
+      "environment": {
+        "PGPASSWORD": "${FINAL_WORKER:?required}"
+      }
+    },
+    "data_loader": {
+      "image": "nexus-final-services:local",
+      "build": {
+        "context": ".",
+        "dockerfile": "Dockerfile.services"
+      },
+      "profiles": [
+        "tools"
+      ],
+      "networks": [
+        "sandbox"
+      ],
+      "environment": {
+        "MAIN_DB_HOST": "sandbox-db",
+        "MAIN_DB_PORT": "5432",
+        "MAIN_DB_NAME": "${LOADER_DB_NAME:-}",
+        "MAIN_DB_USER": "sandbox_admin",
+        "MAIN_DB_PASSWORD": "${FINAL_SANDBOX:?required}",
+        "AGENT_DB_USER": "loader_test",
+        "AGENT_DB_PASSWORD": "loader_test"
+      },
+      "volumes": [
+        "./scripts/load_paysim.py:/app/scripts/load_paysim.py:ro",
+        "./data/processed/paysim_augmented.csv:/app/data/processed/paysim_augmented.csv:ro"
+      ],
+      "depends_on": {
+        "sandbox-db": {
+          "condition": "service_healthy"
+        }
+      },
+      "entrypoint": [
+        "python"
+      ],
+      "command": [
+        "-c",
+        "import os, re, sys, runpy; sys.exit('Invalid sandbox target') if not (os.environ.get('MAIN_DB_HOST') == 'sandbox-db' and re.fullmatch(r'sandbox_clone_[0-9]{8}_[0-9]{6}_[0-9]{3}', os.environ.get('MAIN_DB_NAME', ''))) else runpy.run_path('/app/scripts/load_paysim.py', run_name='__main__')"
+      ]
+    },
+    "agent": {
+      "build": {
+        "context": ".",
+        "dockerfile": "Dockerfile.agent"
+      },
+      "image": "nexus-final-agent:local",
+      "profiles": [
+        "tools"
+      ],
+      "networks": [
+        "live",
+        "agent-egress"
+      ],
+      "environment": {
+        "MAIN_DB_HOST": "postgres",
+        "MAIN_DB_NAME": "nexus_final_live",
+        "AGENT_DB_USER": "final_agent",
+        "AGENT_DB_PASSWORD": "${FINAL_AGENT:?required}",
+        "RECOVERY_REQUEST_API_KEY": "${FINAL_RECOVERY_REQUEST_KEY:?required}",
+        "OPENROUTER_API_KEY": "${OPENROUTER_API_KEY:-}",
+        "OPENROUTER_MODEL": "${OPENROUTER_MODEL}",
+        "OPENROUTER_BASE_URL": "${OPENROUTER_BASE_URL:-https://openrouter.ai/api/v1}"
+      }
+    }
+  },
+  "networks": {
+    "live": {
+      "internal": true
+    },
+    "sandbox": {
+      "internal": true
+    },
+    "api": {},
+    "agent-egress": {
+      "driver": "bridge",
+      "internal": false
+    }
+  },
+  "volumes": {
+    "live": {},
+    "sandbox": {}
+  }
+}

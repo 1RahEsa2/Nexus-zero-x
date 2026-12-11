@@ -1,0 +1,14 @@
+{
+  "transactions": 500,
+  "status": {
+    "COMPLETED": 407,
+    "LEDGER_PENDING": 47,
+    "UNCERTAIN": 19,
+    "PAYMENT_FAILED": 27
+  },
+  "injected_failures": {
+    "LEDGER_POSTING_FAILURE": 47,
+    "NETWORK_TIMEOUT": 19,
+    "PAYMENT_SERVICE_ERROR": 27
+  }
+}
