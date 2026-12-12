@@ -1,4 +1,4 @@
-import os
+from nexus_zero_x.core.config import get_ledger_settings
 import secrets
 import psycopg
 
@@ -13,7 +13,7 @@ app = FastAPI(title="NEXUS ZERO X Ledger Service")
 def require_api_key(
     api_key: str = Header(default="", alias="X-API-Key")
 ):
-    expected = os.environ.get("LEDGER_API_KEY")
+    expected = get_ledger_settings().api_key
 
     if not expected:
         raise HTTPException(503, "Service not configured")
@@ -29,10 +29,7 @@ def require_api_key(
 def get_connection():
 
     with psycopg.connect(
-        host="postgres",
-        dbname="nexus_final_live",
-        user="nexus_observer",
-        password=os.environ["OBSERVER_PASSWORD"],
+        **get_ledger_settings().connection_kwargs(),
         row_factory=dict_row
     ) as conn:
 

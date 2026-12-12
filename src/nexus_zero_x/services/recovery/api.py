@@ -1,18 +1,21 @@
-import os
+from nexus_zero_x.core.config import get_recovery_settings
 import secrets
 import psycopg
 
+from typing import Literal
 from fastapi import FastAPI, HTTPException, Header, Depends
 from pydantic import BaseModel, Field
+
 
 app = FastAPI(title="NEXUS ZERO X Secure Recovery Service")
 
 
-# API authentication
+# Execution API authentication
+
 def require_api_key(
     api_key: str = Header(default="", alias="X-API-Key")
 ):
-    expected = os.environ.get("RECOVERY_API_KEY")
+    expected = get_recovery_settings().api_key
 
     if not expected:
         raise HTTPException(503, "Service not configured")
@@ -24,17 +27,16 @@ def require_api_key(
 
 
 # Restricted database connection
+
 def get_connection():
 
     return psycopg.connect(
-        host="postgres",
-        dbname="nexus_final_live",
-        user="nexus_recovery_worker",
-        password=os.environ["NEXUS_RECOVERY_PASSWORD"]
+        **get_recovery_settings().connection_kwargs()
     )
 
 
-# Recovery request
+# Execution request model
+
 class RecoveryRequest(BaseModel):
 
     approval_id: int = Field(
@@ -44,6 +46,7 @@ class RecoveryRequest(BaseModel):
 
 
 # Service health
+
 @app.get("/health")
 def health():
 
@@ -53,12 +56,15 @@ def health():
     }
 
 
-# Database connection check
+# Database health
+
 @app.get("/db-health")
 def db_health(auth=Depends(require_api_key)):
 
     try:
+
         with get_connection() as conn:
+
             result = conn.execute(
                 "SELECT current_user"
             ).fetchone()
@@ -69,12 +75,15 @@ def db_health(auth=Depends(require_api_key)):
         }
 
     except psycopg.Error:
+
         raise HTTPException(
             503, "Database unavailable"
         )
 
 
-# Execute previously approved recovery
+# Execute previously approved recovery.
+# Existing execution behavior is preserved.
+
 @app.post("/recovery/execute")
 def execute_recovery(
     request: RecoveryRequest,
@@ -87,7 +96,8 @@ def execute_recovery(
 
             result = conn.execute(
                 """
-                SELECT nexus_security.execute_verified_recovery(%s)
+                SELECT
+                    nexus_security.execute_verified_recovery(%s)
                 """,
                 (request.approval_id,)
             ).fetchone()
@@ -118,20 +128,29 @@ def execute_recovery(
             503,
             "Recovery database operation failed"
         )
-# Separate authentication for recovery requests
+
+
+# Separate authentication for Agent requests
+
 def require_request_api_key(
     api_key: str = Header(default="", alias="X-API-Key")
 ):
-    expected = os.environ.get("RECOVERY_REQUEST_API_KEY")
+
+    expected = get_recovery_settings().request_api_key
 
     if not expected:
-        raise HTTPException(503, "Request service not configured")
+        raise HTTPException(
+            503,
+            "Request service not configured"
+        )
 
     if not secrets.compare_digest(
         api_key.encode(), expected.encode()
     ):
         raise HTTPException(401, "Unauthorized")
 
+
+# Autonomous Agent request model
 
 class RecoveryPreparationRequest(BaseModel):
 
@@ -141,40 +160,56 @@ class RecoveryPreparationRequest(BaseModel):
         pattern=r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,99}$"
     )
 
+    action: Literal[
+        "MARK_COMPLETED",
+        "RESTORE_MISSING_LEDGER"
+    ] = "MARK_COMPLETED"
+
+
+# Register the action selected by the AI Agent
 
 @app.post("/recovery/request")
 def request_recovery(
     request: RecoveryPreparationRequest,
     auth=Depends(require_request_api_key)
 ):
+
     try:
+
         with get_connection() as conn:
 
             result = conn.execute(
                 """
-                SELECT nexus_security.request_mark_completed(%s)
+                SELECT nexus_security.request_recovery_action(
+                    %s,
+                    %s
+                )
                 """,
-                (request.transaction_id,)
+                (
+                    request.transaction_id,
+                    request.action
+                )
             ).fetchone()
 
         return result[0]
 
     except psycopg.errors.RaiseException:
+
         raise HTTPException(
             409,
             "Recovery request rejected by security checks"
         )
 
     except psycopg.errors.InsufficientPrivilege:
+
         raise HTTPException(
             403,
             "Recovery permission denied"
         )
 
     except psycopg.Error:
+
         raise HTTPException(
             503,
             "Recovery request failed"
-        )    
-
-
+        )

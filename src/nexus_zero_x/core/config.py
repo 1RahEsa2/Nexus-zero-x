@@ -1,64 +1,161 @@
-"""Application configuration powered by pydantic-settings.
+"""Central configuration; public defaults in TOML, secrets from runtime only."""
+from functools import lru_cache
+from pathlib import Path
+from typing import TYPE_CHECKING
+import tomllib
 
-All settings are defined here with sensible defaults taken from .env.
-env_file=None is set so the physical .env file is **never** read;
-configuration comes from this module or from environment variables injected
-at runtime (e.g. Docker Compose environment / env_file at the
-orchestration layer).
-"""
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-from dotenv import load_dotenv
+with Path(__file__).with_name("config.toml").open("rb") as config_file:
+    _config = tomllib.load(config_file)
+
+_defaults = _config["settings_defaults"]
+_live = _config["live_database"]
+_sandbox = _config["sandbox_validation"]
+_roles = _config["service_roles"]
+RECOVERY_REQUEST_URL = _config["recovery_request"]["url"]
+RECOVERY_REQUEST_TIMEOUT = _config["recovery_request"]["timeout_seconds"]
 
 
+class RuntimeSettings(BaseSettings):
+    # Docker Compose injects each service's own environment variables.
+    # No .env file is read inside Python.
+    model_config = SettingsConfigDict(
+        env_file=None, env_prefix="", hide_input_in_errors=True
+    )
 
-class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=None, env_prefix="")
 
-    # --- Main database ---
-    main_db_name: str = Field(default="nexus_main")
-    main_db_user: str = Field(default="nexus_app")
-    main_db_password: str = ""
+class Settings(RuntimeSettings):
+    # Preserve the original Agent / loader interface and environment names.
+    main_db_name: str = _defaults["main_db_name"]
+    main_db_user: str = _defaults["main_db_user"]
+    main_db_password: str = Field(default="", repr=False)
+    main_db_host: str = _defaults["main_db_host"]
+    main_db_port: int = _defaults["main_db_port"]
 
-    main_db_host: str = Field(default="main_db")
-    main_db_port: int = Field(default=5432)
+    sandbox_db_name: str = _defaults["sandbox_db_name"]
+    sandbox_db_user: str = _defaults["sandbox_db_user"]
+    sandbox_db_password: str = Field(default="", repr=False)
+    sandbox_db_host: str = _defaults["sandbox_db_host"]
+    sandbox_db_port: int = _defaults["sandbox_db_port"]
 
-    # --- Sandbox database ---
-    sandbox_db_name: str = Field(default="nexus_sandbox")
-    sandbox_db_user: str = Field(default="nexus_sandbox")
-    sandbox_db_password: str = ""
-
-    sandbox_db_host: str = Field(default="sandbox_db")
-    sandbox_db_port: int = Field(default=5432)
-
-    # Restricted database credentials
     payment_db_user: str = ""
-
-    payment_db_password: str = ""
-
+    payment_db_password: str = Field(default="", repr=False)
     ledger_db_user: str = ""
-
-    ledger_db_password: str = ""
-
+    ledger_db_password: str = Field(default="", repr=False)
     agent_db_user: str
-    agent_db_password: str
+    agent_db_password: str = Field(repr=False)
 
-    # --- Timezone ---
-    tz: str = Field(default="Asia/Amman")
-
-    # --- N8N webhook ---
-    n8n_webhook_url: str = Field(default="")
-
-    # --- Model Configuration ---
-    OPENROUTER_API_KEY: str = ""
-
+    tz: str = _defaults["tz"]
+    n8n_webhook_url: str = Field(default="", repr=False)
+    OPENROUTER_API_KEY: str = Field(default="", repr=False)
     OPENROUTER_MODEL: str = ""
-
     OPENROUTER_BASE_URL: str = ""
+    service_name: str = ""
+    recovery_request_api_key: str = Field(default="", repr=False)
 
-    # --- Service name (mock services). Empty falls back to the service default. ---
-    service_name: str = Field(default="")
+
+@lru_cache(maxsize=1)
+def get_settings() -> Settings:
+    return Settings()
 
 
-settings = Settings()
+# Keep existing imports `from nexus_zero_x.core.config import settings`
+# compatible without requiring Agent credentials in unrelated services.
+if TYPE_CHECKING:
+    settings: Settings
+
+
+def __getattr__(name: str):
+    if name == "settings":
+        return get_settings()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def _live_connection(user: str, password: str | None, variable: str) -> dict:
+    if password is None:
+        raise KeyError(variable)
+    return {
+        "host": _live["host"],
+        "port": _live["port"],
+        "dbname": _live["name"],
+        "user": user,
+        "password": password,
+    }
+
+
+class PaymentSettings(RuntimeSettings):
+    password: str | None = Field(
+        default=None, validation_alias="NEXUS_PAYMENT_PASSWORD", repr=False
+    )
+
+    def connection_kwargs(self) -> dict:
+        return _live_connection(
+            _roles["payment"], self.password, "NEXUS_PAYMENT_PASSWORD"
+        )
+
+
+class LedgerSettings(RuntimeSettings):
+    password: str | None = Field(
+        default=None, validation_alias="OBSERVER_PASSWORD", repr=False
+    )
+    api_key: str = Field(default="", validation_alias="LEDGER_API_KEY", repr=False)
+
+    def connection_kwargs(self) -> dict:
+        return _live_connection(
+            _roles["ledger"], self.password, "OBSERVER_PASSWORD"
+        )
+
+
+class RecoverySettings(RuntimeSettings):
+    password: str | None = Field(
+        default=None, validation_alias="NEXUS_RECOVERY_PASSWORD", repr=False
+    )
+    api_key: str = Field(default="", validation_alias="RECOVERY_API_KEY", repr=False)
+    request_api_key: str = Field(
+        default="", validation_alias="RECOVERY_REQUEST_API_KEY", repr=False
+    )
+
+    def connection_kwargs(self) -> dict:
+        return _live_connection(
+            _roles["recovery"], self.password, "NEXUS_RECOVERY_PASSWORD"
+        )
+
+
+class SandboxSettings(RuntimeSettings):
+    password: str | None = Field(
+        default=None, validation_alias="SANDBOX_PASSWORD", repr=False
+    )
+
+    def connection_kwargs(self, clone_db: str) -> dict:
+        # The caller validates the clone name before opening the connection.
+        if self.password is None:
+            raise KeyError("SANDBOX_PASSWORD")
+        return {
+            "host": _sandbox["host"],
+            "port": _sandbox["port"],
+            "dbname": clone_db,
+            "user": _sandbox["user"],
+            "password": self.password,
+        }
+
+
+@lru_cache(maxsize=1)
+def get_payment_settings() -> PaymentSettings:
+    return PaymentSettings()
+
+
+@lru_cache(maxsize=1)
+def get_ledger_settings() -> LedgerSettings:
+    return LedgerSettings()
+
+
+@lru_cache(maxsize=1)
+def get_recovery_settings() -> RecoverySettings:
+    return RecoverySettings()
+
+
+@lru_cache(maxsize=1)
+def get_sandbox_settings() -> SandboxSettings:
+    return SandboxSettings()

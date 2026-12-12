@@ -1,7 +1,11 @@
 """Investigation and secure recovery request tools."""
 
 import json
-import os
+from nexus_zero_x.core.config import (
+    settings,
+    RECOVERY_REQUEST_URL,
+    RECOVERY_REQUEST_TIMEOUT,
+)
 import httpx
 
 from typing import Annotated, Literal
@@ -12,19 +16,27 @@ from langgraph.prebuilt import InjectedState
 from nexus_zero_x.agent.repository import (
     fetch_investigation_data,
     fetch_ledger_and_recovery_data,
+    fetch_payment_receipt,
 )
 
 
 @tool("investigate_transaction")
 async def investigate_transaction_tool(
-    transaction_id: Annotated[str, InjectedState("transaction_id")],
+    transaction_id: Annotated[
+        str, InjectedState("transaction_id")
+    ],
 ) -> str:
     """Retrieve the transaction and its audit history.
 
-    Always investigates the transaction associated with the current incident.
+    Always investigates the transaction associated with
+    the current incident.
+
     The transaction ID is injected from the graph state.
     """
-    transaction, audit_events = await fetch_investigation_data(transaction_id)
+
+    transaction, audit_events = await fetch_investigation_data(
+        transaction_id
+    )
 
     if transaction is None:
         return json.dumps({
@@ -45,22 +57,42 @@ async def investigate_transaction_tool(
 
 @tool("inspect_ledger_and_recovery")
 async def inspect_ledger_and_recovery_tool(
-    transaction_id: Annotated[str, InjectedState("transaction_id")],
+    transaction_id: Annotated[
+        str, InjectedState("transaction_id")
+    ],
 ) -> str:
-    """Inspect actual ledger entries and previous recovery attempts.
+    """Inspect actual financial evidence and recovery history.
 
-    Use this tool to verify whether ledger entries already exist
-    and whether previous recovery attempts were recorded.
+    Retrieve the payment receipt, existing ledger entries,
+    and previous recovery attempts.
+
+    Compare the receipt and ledger accounts and amounts
+    against the transaction details.
+
+    A missing receipt does not prove that payment failed.
+    Conflicting or insufficient evidence requires review.
     """
 
     ledger_entries, recovery_records = (
         await fetch_ledger_and_recovery_data(transaction_id)
     )
 
+    payment_receipt = await fetch_payment_receipt(
+        transaction_id
+    )
+
     return json.dumps(
         {
             "transaction_id": transaction_id,
+
+            "payment_receipt": payment_receipt,
+
+            "payment_receipt_found": (
+                payment_receipt is not None
+            ),
+
             "ledger_entries": ledger_entries,
+
             "recovery_records": recovery_records,
         },
         default=str,
@@ -69,24 +101,47 @@ async def inspect_ledger_and_recovery_tool(
 
 @tool("request_recovery")
 async def request_recovery_tool(
-    transaction_id: Annotated[str, InjectedState("transaction_id")],
-    action: Literal["MARK_COMPLETED"],
+    transaction_id: Annotated[
+        str, InjectedState("transaction_id")
+    ],
+
+    action: Literal[
+        "MARK_COMPLETED",
+        "RESTORE_MISSING_LEDGER"
+    ],
+
 ) -> str:
     """Request secure recovery for the current incident.
 
     Use only after investigating the transaction and
-    verifying both ledger entries.
+    inspecting its financial evidence.
 
-    MARK_COMPLETED is supported when payment succeeded,
-    both ledger entries are correct, and only the final
-    transaction status is missing.
+    MARK_COMPLETED:
+    The transaction is PROCESSING, payment succeeded,
+    ledger status is POSTED, and both exact ledger
+    entries already exist.
+
+    RESTORE_MISSING_LEDGER:
+    The transaction is PROCESSING, payment succeeded,
+    ledger status is PENDING, a matching payment receipt
+    exists, and one or both expected ledger entries
+    are missing.
+
+    Existing ledger entries must match the transaction.
+    Reject conflicting or duplicate entries.
+
+    Only synthetic transactions are eligible.
+
+    Do not request recovery for uncertain or failed
+    payments or transactions with insufficient evidence.
 
     This tool requests recovery only.
-    Independent security validation and human approval
+
+    Independent cybersecurity validation and human approval
     are mandatory before execution.
     """
 
-    api_key = os.getenv("RECOVERY_REQUEST_API_KEY")
+    api_key = settings.recovery_request_api_key
 
     if not api_key:
         return json.dumps({
@@ -94,26 +149,33 @@ async def request_recovery_tool(
             "reason": "Recovery request API not configured",
         })
 
-    if action != "MARK_COMPLETED":
+    if action not in (
+        "MARK_COMPLETED",
+        "RESTORE_MISSING_LEDGER"
+    ):
         return json.dumps({
             "status": "REJECTED",
             "reason": "Unsupported recovery action",
         })
 
     try:
+
         async with httpx.AsyncClient(
-            timeout=15,
+            timeout=RECOVERY_REQUEST_TIMEOUT,
             trust_env=False,
             follow_redirects=False,
         ) as client:
 
             response = await client.post(
-                "http://secure-recovery-service:8000/recovery/request",
+                RECOVERY_REQUEST_URL,
+
                 headers={
                     "X-API-Key": api_key,
                 },
+
                 json={
                     "transaction_id": transaction_id,
+                    "action": action,
                 },
             )
 
@@ -124,7 +186,24 @@ async def request_recovery_tool(
                 "reason": "Recovery request was not accepted",
             })
 
-        return json.dumps(response.json())
+        result = response.json()
+
+        if not isinstance(result, dict):
+            return json.dumps({
+                "status": "UNKNOWN",
+                "reason": "Invalid recovery request response",
+            })
+
+        if (
+            action == "RESTORE_MISSING_LEDGER"
+            and result.get("action") != action
+        ):
+            return json.dumps({
+                "status": "UNKNOWN",
+                "reason": "Recovery action not confirmed",
+            })
+
+        return json.dumps(result)
 
     except (httpx.HTTPError, ValueError):
         return json.dumps({
@@ -134,6 +213,7 @@ async def request_recovery_tool(
 
 
 # Shared tool collection
+
 INVESTIGATION_TOOLS = [
     investigate_transaction_tool,
     inspect_ledger_and_recovery_tool,

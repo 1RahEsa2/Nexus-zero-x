@@ -58,7 +58,6 @@ async def fetch_investigation_data(
         WHERE transaction_id = :transaction_id
     """)
 
-    # helps you understand what the agent did, when it did it, and what happened.
     audit_query = text("""
         SELECT
             log_id,
@@ -79,14 +78,18 @@ async def fetch_investigation_data(
 
     async with engine.connect() as connection:
         async with connection.begin():
-            await connection.execute(text("SET TRANSACTION READ ONLY"))
+            await connection.execute(
+                text("SET TRANSACTION READ ONLY")
+            )
 
             transaction_result = await connection.execute(
                 query,
                 {"transaction_id": transaction_id},
             )
 
-            transaction_row = transaction_result.mappings().one_or_none()
+            transaction_row = (
+                transaction_result.mappings().one_or_none()
+            )
 
             if transaction_row is None:
                 return None, []
@@ -106,7 +109,6 @@ async def fetch_investigation_data(
             ]
 
     return transaction, audit_events
-
 
 
 async def fetch_ledger_and_recovery_data(
@@ -146,9 +148,13 @@ async def fetch_ledger_and_recovery_data(
 
     async with engine.connect() as connection:
         async with connection.begin():
-            await connection.execute(text("SET TRANSACTION READ ONLY"))
+            await connection.execute(
+                text("SET TRANSACTION READ ONLY")
+            )
 
-            params = {"transaction_id": transaction_id}
+            params = {
+                "transaction_id": transaction_id
+            }
 
             ledger_result = await connection.execute(
                 ledger_query, params
@@ -159,11 +165,51 @@ async def fetch_ledger_and_recovery_data(
             )
 
             ledger_entries = [
-                dict(row) for row in ledger_result.mappings()
+                dict(row)
+                for row in ledger_result.mappings()
             ]
 
             recovery_records = [
-                dict(row) for row in recovery_result.mappings()
+                dict(row)
+                for row in recovery_result.mappings()
             ]
 
     return ledger_entries, recovery_records
+
+
+async def fetch_payment_receipt(
+    transaction_id: str,
+) -> dict | None:
+    """Retrieve actual payment execution evidence."""
+
+    receipt_query = text("""
+        SELECT
+            transaction_id,
+            sender_id,
+            receiver_id,
+            amount,
+            executed_at
+        FROM nexus_payment.payment_receipts
+        WHERE transaction_id = :transaction_id
+    """)
+
+    engine = get_main_engine()
+
+    async with engine.connect() as connection:
+        async with connection.begin():
+
+            await connection.execute(
+                text("SET TRANSACTION READ ONLY")
+            )
+
+            result = await connection.execute(
+                receipt_query,
+                {"transaction_id": transaction_id},
+            )
+
+            receipt = result.mappings().one_or_none()
+
+            if receipt is None:
+                return None
+
+            return dict(receipt)

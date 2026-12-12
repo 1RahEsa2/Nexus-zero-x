@@ -1,5 +1,4 @@
-
-import os
+from nexus_zero_x.core.config import get_payment_settings
 import psycopg
 from decimal import Decimal
 
@@ -27,10 +26,7 @@ def transfer(sender, receiver, amount, tx_id):
 
         # Connect using restricted payment account
         with psycopg.connect(
-            host="postgres",
-            dbname="nexus_final_live",
-            user="nexus_payment_service",
-            password=os.environ["NEXUS_PAYMENT_PASSWORD"]
+            **get_payment_settings().connection_kwargs()
         ) as conn:
 
             with conn.cursor() as cur:

@@ -1,5 +1,4 @@
-
-import os
+from nexus_zero_x.core.config import get_sandbox_settings
 import sys
 import re
 import psycopg
@@ -19,10 +18,7 @@ if not re.fullmatch(
     raise SystemExit("ACCESS DENIED: Invalid clone")
 
 with psycopg.connect(
-    host="sandbox-db",
-    dbname=clone_db,
-    user="sandbox_admin",
-    password=os.environ["SANDBOX_PASSWORD"]
+    **get_sandbox_settings().connection_kwargs(clone_db)
 ) as conn:
 
     with conn.cursor() as cur:

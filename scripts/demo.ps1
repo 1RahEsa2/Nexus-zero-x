@@ -1,19 +1,166 @@
-$ErrorActionPreference='Stop'
-Push-Location (Join-Path $PSScriptRoot '..')
+param(
+    [ValidateSet('MARK_COMPLETED','RESTORE_MISSING_LEDGER')]
+    [string]$Scenario = 'RESTORE_MISSING_LEDGER',
+    [ValidateRange(10,1800)]
+    [int]$WaitSeconds = 600
+)
+
+$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+$OutputEncoding = [Console]::OutputEncoding
+
+$projectRoot = Split-Path $PSScriptRoot -Parent
+if ((Split-Path $projectRoot -Leaf) -ne 'NEXUS-ZERO-X-FINAL') {
+    throw 'Run this script only inside NEXUS-ZERO-X-FINAL/scripts.'
+}
+Push-Location $projectRoot
 try {
-$id='demo-'+[guid]::NewGuid().ToString('N')
-$body=@{sender='DEMO-A';receiver='DEMO-B';amount='1.25';tx_id=$id} | ConvertTo-Json
-$response=Invoke-RestMethod http://127.0.0.1:18100/transfer -Method Post -ContentType application/json -Body $body
-if($response.status -ne 'COMPLETED'){throw 'Transfer failed'}
-# Model loss of the terminal status write after both financial postings committed.
-$sql=@"
+    $id = 'demo-final-' + [guid]::NewGuid().ToString('N')
+    Write-Host "NEXUS ZERO X - FINAL DEMO"
+    Write-Host "Scenario: $Scenario"
+    Write-Host "Transaction: $id"
+
+    # No other processing incident may be present in the single-incident MVP.
+    $active = docker exec nexus-final-postgres psql -X -qAt `
+        -v ON_ERROR_STOP=1 -U nexus_admin -d nexus_final_live `
+        -c "SELECT COUNT(*) FROM public.transactions WHERE status='PROCESSING';"
+    if ($LASTEXITCODE -ne 0 -or $active -ne '0') {
+        throw 'Existing processing incident or database unavailable. Review before starting.'
+    }
+    $health = Invoke-RestMethod 'http://127.0.0.1:18100/db-health' -TimeoutSec 15
+    if ($health.database -ne 'connected') { throw 'Payment database unavailable.' }
+
+    $sql = @'
 BEGIN;
-UPDATE transactions SET status='PROCESSING',payment_service_status='SUCCEEDED',ledger_service_status='POSTED',failure_injected=true WHERE transaction_id=:'tx' AND status='COMPLETED';
-INSERT INTO audit_logs(transaction_id,service_name,event_type,severity,actor,message)
-SELECT transaction_id,'monitor','INCIDENT_DETECTED','WARNING','synthetic-demo','Final status missing after both postings' FROM transactions WHERE transaction_id=:'tx' AND status='PROCESSING' AND (SELECT count(*) FROM ledger_entries WHERE transaction_id=:'tx')=2;
+INSERT INTO public.accounts (account_id,balance)
+VALUES (:'tx' || '-A',100.00), (:'tx' || '-B',0.00);
 COMMIT;
-"@
-$sql | docker compose -p nexus-final exec -T postgres psql -v ON_ERROR_STOP=1 -v "tx=$id" -U nexus_admin -d nexus_final_live
-if($LASTEXITCODE){throw 'Incident simulation failed'}
-& ./recovery/prepare_recovery.ps1 -TransactionId $id
-}finally{Pop-Location}
+'@
+    $sql | docker exec -i nexus-final-postgres psql -X -v ON_ERROR_STOP=1 `
+        -v "tx=$id" -U nexus_admin -d nexus_final_live
+    if ($LASTEXITCODE -ne 0) { throw 'Synthetic account creation failed.' }
+
+    $body = @{
+        sender = "$id-A"
+        receiver = "$id-B"
+        amount = '25.00'
+        tx_id = $id
+    } | ConvertTo-Json
+    $payment = Invoke-RestMethod 'http://127.0.0.1:18100/transfer' `
+        -Method Post -ContentType 'application/json' -Body $body -TimeoutSec 30
+    if ($payment.status -ne 'COMPLETED' -or $payment.transaction_id -ne $id) {
+        throw 'Payment response did not confirm the demo transaction.'
+    }
+    Write-Host 'PAYMENT API: COMPLETED'
+
+    # Simulate an incident only on the uniquely generated demo transaction.
+    # Financial postings and receipt must be correct before altering test state.
+    $sql = @'
+BEGIN;
+SELECT set_config('nexus.demo_tx', :'tx', true);
+SELECT set_config('nexus.demo_scenario', :'scenario', true);
+DO $$
+DECLARE
+    v_tx text := current_setting('nexus.demo_tx');
+    v_scenario text := current_setting('nexus.demo_scenario');
+    v_count integer;
+BEGIN
+    IF v_tx !~ '^demo-final-[0-9a-f]{32}$' OR
+       v_scenario NOT IN ('MARK_COMPLETED','RESTORE_MISSING_LEDGER') THEN
+        RAISE EXCEPTION 'Invalid demo identity or scenario';
+    END IF;
+    PERFORM 1 FROM public.transactions
+    WHERE transaction_id=v_tx AND status='COMPLETED'
+      AND sender_id=v_tx || '-A' AND receiver_id=v_tx || '-B'
+      AND amount=25.00 AND payment_service_status='SUCCEEDED'
+      AND ledger_service_status='POSTED'
+    FOR UPDATE;
+    IF NOT FOUND THEN RAISE EXCEPTION 'Unexpected payment state'; END IF;
+    IF EXISTS (SELECT 1 FROM public.transactions WHERE status='PROCESSING') THEN
+        RAISE EXCEPTION 'Another processing incident exists';
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM nexus_payment.payment_receipts
+        WHERE transaction_id=v_tx AND sender_id=v_tx || '-A'
+          AND receiver_id=v_tx || '-B' AND amount=25.00 AND executed_at IS NOT NULL)
+       OR (SELECT count(*) FROM public.ledger_entries WHERE transaction_id=v_tx) <> 2
+       OR (SELECT count(*) FROM public.ledger_entries WHERE transaction_id=v_tx
+            AND account_id=v_tx || '-A' AND entry_type='DEBIT' AND amount=25.00) <> 1
+       OR (SELECT count(*) FROM public.ledger_entries WHERE transaction_id=v_tx
+            AND account_id=v_tx || '-B' AND entry_type='CREDIT' AND amount=25.00) <> 1
+       OR NOT EXISTS (SELECT 1 FROM public.accounts WHERE account_id=v_tx || '-A' AND balance=75.00)
+       OR NOT EXISTS (SELECT 1 FROM public.accounts WHERE account_id=v_tx || '-B' AND balance=25.00)
+    THEN RAISE EXCEPTION 'Initial demo financial evidence mismatch'; END IF;
+
+    UPDATE public.transactions
+    SET status='PROCESSING', payment_service_status='SUCCEEDED',
+        ledger_service_status='POSTED',
+        is_synthetic=true, is_generated_transaction=true,
+        recovery_required=true, failure_injected=true
+    WHERE transaction_id=v_tx;
+    IF v_scenario='RESTORE_MISSING_LEDGER' THEN
+        UPDATE public.transactions SET ledger_service_status='PENDING'
+        WHERE transaction_id=v_tx;
+        DELETE FROM public.ledger_entries
+        WHERE transaction_id=v_tx AND account_id=v_tx || '-B'
+          AND entry_type='CREDIT' AND amount=25.00;
+        GET DIAGNOSTICS v_count = ROW_COUNT;
+        IF v_count <> 1 THEN RAISE EXCEPTION 'Expected one synthetic CREDIT'; END IF;
+        IF (nexus_security.validate_ledger_recovery(v_tx)->>'valid') IS DISTINCT FROM 'true' THEN
+            RAISE EXCEPTION 'Ledger simulation is not eligible';
+        END IF;
+    END IF;
+    INSERT INTO public.audit_logs(transaction_id,service_name,event_type,severity,actor,message)
+    VALUES (v_tx,'monitor','INCIDENT_DETECTED','WARNING','synthetic-demo',
+        CASE WHEN v_scenario='MARK_COMPLETED' THEN 'Final status missing after both postings'
+             ELSE 'Synthetic CREDIT ledger entry missing after successful payment' END);
+END $$;
+COMMIT;
+'@
+    $sql | docker exec -i nexus-final-postgres psql -X -v ON_ERROR_STOP=1 `
+        -v "tx=$id" -v "scenario=$Scenario" -U nexus_admin -d nexus_final_live
+    if ($LASTEXITCODE -ne 0) { throw 'Incident simulation failed.' }
+
+    Write-Host 'SYNTHETIC INCIDENT CREATED'
+    Write-Host 'Starting the existing autonomous recovery pipeline.'
+    & (Join-Path $projectRoot 'recovery/run_recovery_pipeline.ps1') `
+        -TransactionId $id -WaitSeconds $WaitSeconds
+
+    # Independent read-only confirmation; do not report PASS on timeout/no request.
+    $sql = @'
+SELECT t.status='COMPLETED'
+   AND t.payment_service_status='SUCCEEDED'
+   AND t.ledger_service_status='POSTED'
+   AND t.is_synthetic IS TRUE
+   AND r.status='COMPLETED' AND r.proposed_action=:'scenario'
+   AND (SELECT count(*) FROM public.ledger_entries l WHERE l.transaction_id=t.transaction_id)=2
+   AND EXISTS (SELECT 1 FROM public.ledger_entries l WHERE l.transaction_id=t.transaction_id
+       AND l.entry_type='DEBIT' AND l.account_id=t.sender_id AND l.amount=t.amount)
+   AND EXISTS (SELECT 1 FROM public.ledger_entries l WHERE l.transaction_id=t.transaction_id
+       AND l.entry_type='CREDIT' AND l.account_id=t.receiver_id AND l.amount=t.amount)
+   AND EXISTS (SELECT 1 FROM nexus_payment.payment_receipts p WHERE p.transaction_id=t.transaction_id
+       AND p.sender_id=t.sender_id AND p.receiver_id=t.receiver_id AND p.amount=t.amount)
+   AND EXISTS (SELECT 1 FROM public.accounts WHERE account_id=t.sender_id AND balance=75.00)
+   AND EXISTS (SELECT 1 FROM public.accounts WHERE account_id=t.receiver_id AND balance=25.00)
+   AND EXISTS (SELECT 1 FROM public.recovery_records rr WHERE rr.transaction_id=t.transaction_id
+       AND rr.proposed_action=:'scenario' AND rr.status='APPLIED')
+   AND EXISTS (SELECT 1 FROM nexus_security.recovery_approvals a WHERE a.transaction_id=t.transaction_id
+       AND a.proposed_action=:'scenario' AND a.approval_status='APPROVED' AND a.used_at IS NOT NULL)
+FROM public.transactions t
+JOIN nexus_security.recovery_requests r ON r.transaction_id=t.transaction_id
+WHERE t.transaction_id=:'tx';
+'@
+    $verified = @($sql | docker exec -i nexus-final-postgres psql -X -qAt `
+        -v ON_ERROR_STOP=1 -v "tx=$id" -v "scenario=$Scenario" `
+        -U nexus_admin -d nexus_final_live)
+    if ($LASTEXITCODE -ne 0 -or $verified.Count -ne 1 -or $verified[0] -ne 't') {
+        throw "Demo not verified. Review or resume existing transaction $id; do not create another incident."
+    }
+    $health = Invoke-RestMethod 'http://127.0.0.1:18100/db-health' -TimeoutSec 15
+    if ($health.database -ne 'connected') { throw 'Payment service is not restored.' }
+    Write-Host 'FINAL DEMO VERIFIED: PASS' -ForegroundColor Green
+    Write-Host 'Receipt and both ledger entries verified; balances 75.00 / 25.00.'
+    Write-Host "Transaction: $id"
+}
+finally {
+    Pop-Location
+}

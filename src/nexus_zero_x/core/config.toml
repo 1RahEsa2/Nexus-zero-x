@@ -1,0 +1,33 @@
+# Public configuration only. Do not put passwords, API keys or tokens here.
+# Original Settings defaults retained for backward compatibility.
+# Docker Compose supplies the actual Agent / loader connection overrides.
+[settings_defaults]
+main_db_name = "nexus_main"
+main_db_user = "nexus_app"
+main_db_host = "main_db"
+main_db_port = 5432
+sandbox_db_name = "nexus_sandbox"
+sandbox_db_user = "nexus_sandbox"
+sandbox_db_host = "sandbox_db"
+sandbox_db_port = 5432
+tz = "Asia/Amman"
+
+# Actual NEXUS-ZERO-X-FINAL service connections.
+[live_database]
+host = "postgres"
+port = 5432
+name = "nexus_final_live"
+
+[service_roles]
+payment = "nexus_payment_service"
+ledger = "nexus_observer"
+recovery = "nexus_recovery_worker"
+
+[sandbox_validation]
+host = "sandbox-db"
+port = 5432
+user = "sandbox_admin"
+
+[recovery_request]
+url = "http://secure-recovery-service:8000/recovery/request"
+timeout_seconds = 15

@@ -1,4 +1,4 @@
-import os
+from nexus_zero_x.core.config import get_payment_settings
 import psycopg
 
 from fastapi import FastAPI, HTTPException
@@ -33,10 +33,7 @@ def health():
 def db_health():
 
     with psycopg.connect(
-        host="postgres",
-        dbname="nexus_final_live",
-        user="nexus_payment_service",
-        password=os.environ["NEXUS_PAYMENT_PASSWORD"]
+        **get_payment_settings().connection_kwargs()
     ) as conn:
 
         with conn.cursor() as cur:
