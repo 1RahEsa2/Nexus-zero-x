@@ -1,4 +1,6 @@
 from nexus_zero_x.core.config import get_recovery_settings
+from nexus_zero_x.core.observability import initialize_sentry
+
 import secrets
 import psycopg
 
@@ -6,6 +8,9 @@ from typing import Literal
 from fastapi import FastAPI, HTTPException, Header, Depends
 from pydantic import BaseModel, Field
 
+
+service_name = get_recovery_settings().service_name
+initialize_sentry(service_name)
 
 app = FastAPI(title="NEXUS ZERO X Secure Recovery Service")
 
@@ -52,7 +57,7 @@ def health():
 
     return {
         "status": "running",
-        "service": "secure-recovery"
+        "service": service_name
     }
 
 

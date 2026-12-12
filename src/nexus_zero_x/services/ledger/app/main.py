@@ -5,6 +5,11 @@ import psycopg
 from contextlib import contextmanager
 from psycopg.rows import dict_row
 from fastapi import FastAPI, HTTPException, Header, Depends
+from nexus_zero_x.core.observability import initialize_sentry
+
+
+service_name = get_ledger_settings().service_name
+initialize_sentry(service_name)
 
 app = FastAPI(title="NEXUS ZERO X Ledger Service")
 
@@ -46,7 +51,7 @@ def get_connection():
 def health():
     return {
         "status": "running",
-        "service": "ledger"
+        "service": service_name
     }
 
 

@@ -5,9 +5,13 @@ from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, Field
 from decimal import Decimal
 from .transfer import transfer, DuplicateTransactionError
+from nexus_zero_x.core.observability import initialize_sentry
 
+service_name = get_payment_settings().service_name
+initialize_sentry(service_name)
 
 app = FastAPI(title="NEXUS ZERO X Payment Service")
+
 
 
 # Transaction request model

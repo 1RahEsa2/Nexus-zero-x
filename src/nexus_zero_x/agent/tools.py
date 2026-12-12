@@ -19,6 +19,10 @@ from nexus_zero_x.agent.repository import (
     fetch_payment_receipt,
 )
 
+from nexus_zero_x.agent.sentry_client import (
+    fetch_service_errors,
+)
+
 
 @tool("investigate_transaction")
 async def investigate_transaction_tool(
@@ -212,10 +216,30 @@ async def request_recovery_tool(
         })
 
 
-# Shared tool collection
+@tool("inspect_service_errors")
+async def inspect_service_errors_tool(
+    service_name: Literal[
+        "payment",
+        "ledger",
+        "secure-recovery"
+    ],
+) -> str:
+    """Retrieve recent operational errors from Sentry.
 
+    Use when investigating possible service failures.
+    Results are supplementary operational evidence,
+    not proof of a transaction's financial outcome.
+    """
+
+    result = await fetch_service_errors(service_name)
+
+    return json.dumps(result)
+
+
+# Shared tool collection
 INVESTIGATION_TOOLS = [
     investigate_transaction_tool,
     inspect_ledger_and_recovery_tool,
     request_recovery_tool,
+    inspect_service_errors_tool,
 ]

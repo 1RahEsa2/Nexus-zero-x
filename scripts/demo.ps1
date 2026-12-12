@@ -10,9 +10,54 @@ $ErrorActionPreference = 'Stop'
 $OutputEncoding = [Console]::OutputEncoding
 
 $projectRoot = Split-Path $PSScriptRoot -Parent
-if ((Split-Path $projectRoot -Leaf) -ne 'NEXUS-ZERO-X-FINAL') {
-    throw 'Run this script only inside NEXUS-ZERO-X-FINAL/scripts.'
+
+# Validate project structure.
+$requiredFiles = @(
+    'docker-compose.yml',
+    'database/schema.sql',
+    'recovery/run_recovery_pipeline.ps1',
+    'src/nexus_zero_x/core/config.py'
+)
+
+foreach ($file in $requiredFiles) {
+    $filePath = Join-Path $projectRoot $file
+
+    if (-not (Test-Path -LiteralPath $filePath -PathType Leaf)) {
+        throw "Invalid NEXUS ZERO X project. Missing: $file"
+    }
 }
+
+# Validate Docker Compose project ownership.
+foreach ($container in @(
+    'nexus-final-postgres',
+    'nexus-final-sandbox'
+)) {
+    $labelsJson = docker inspect --format '{{json .Config.Labels}}' $container
+
+    if ($LASTEXITCODE -ne 0 -or -not $labelsJson) {
+        throw "Cannot inspect container: $container"
+    }
+
+    $labels = $labelsJson | ConvertFrom-Json
+
+    $owner = $labels.'com.docker.compose.project'
+    $workingDir = $labels.'com.docker.compose.project.working_dir'
+
+    if ($owner -ne 'nexus-final') {
+        throw "Invalid Docker environment: $container"
+    }
+
+    if (-not $workingDir) {
+        throw "Missing Docker project directory: $container"
+    }
+
+    if ($workingDir -ne $projectRoot) {
+        throw "Container $container belongs to another project directory. Expected: $projectRoot. Actual: $workingDir"
+    }
+
+    Write-Host "Docker environment verified: $container" -ForegroundColor Green
+}
+
 Push-Location $projectRoot
 try {
     $id = 'demo-final-' + [guid]::NewGuid().ToString('N')

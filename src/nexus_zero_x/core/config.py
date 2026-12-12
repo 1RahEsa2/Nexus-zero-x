@@ -14,6 +14,8 @@ _defaults = _config["settings_defaults"]
 _live = _config["live_database"]
 _sandbox = _config["sandbox_validation"]
 _roles = _config["service_roles"]
+_service_names = _config["service_names"]
+_observability = _config["observability"]
 RECOVERY_REQUEST_URL = _config["recovery_request"]["url"]
 RECOVERY_REQUEST_TIMEOUT = _config["recovery_request"]["timeout_seconds"]
 
@@ -25,8 +27,48 @@ class RuntimeSettings(BaseSettings):
         env_file=None, env_prefix="", hide_input_in_errors=True
     )
 
+class ObservabilitySettings(RuntimeSettings):
+
+    sentry_dsn: str = Field(
+        default="",
+        repr=False
+    )
+
+    sentry_environment: str = (
+        _observability["environment"]
+    )
+
+    sentry_release: str = (
+        _observability["release"]
+    )
+
+    sentry_traces_sample_rate: float = Field(
+        default=_observability["traces_sample_rate"],
+        ge=0.0,
+        le=1.0
+    )
+
+    sentry_auth_token: str = Field(
+    default="",
+    repr=False
+    )
+
+    sentry_api_base_url: str = (
+        _observability["api_base_url"]
+    )
+
+    sentry_organization: str = (
+        _observability["organization"]
+    )
+
+    sentry_project: str = (
+        _observability["project"]
+    )
 
 class Settings(RuntimeSettings):
+
+    transaction_id: str | None = None
+    
     # Preserve the original Agent / loader interface and environment names.
     main_db_name: str = _defaults["main_db_name"]
     main_db_user: str = _defaults["main_db_user"]
@@ -54,6 +96,25 @@ class Settings(RuntimeSettings):
     OPENROUTER_BASE_URL: str = ""
     service_name: str = ""
     recovery_request_api_key: str = Field(default="", repr=False)
+
+    # --- Sentry observability ---
+    
+    # Sends events to your Sentry project.
+    sentry_dsn: str = Field(default="")
+
+    # Distinguishes development from production.
+    sentry_environment: str = Field(default="development")
+
+    # Identifies the application version.
+    sentry_release: str = Field(default="")
+
+    # Controls performance trace sampling.
+    sentry_traces_sample_rate: float = Field(
+        default=0.1,
+        ge=0.0,
+        le=1.0,
+    )
+
 
 
 @lru_cache(maxsize=1)
@@ -86,6 +147,7 @@ def _live_connection(user: str, password: str | None, variable: str) -> dict:
 
 
 class PaymentSettings(RuntimeSettings):
+    service_name: str = _service_names["payment"]
     password: str | None = Field(
         default=None, validation_alias="NEXUS_PAYMENT_PASSWORD", repr=False
     )
@@ -97,6 +159,7 @@ class PaymentSettings(RuntimeSettings):
 
 
 class LedgerSettings(RuntimeSettings):
+    service_name: str = _service_names["ledger"]
     password: str | None = Field(
         default=None, validation_alias="OBSERVER_PASSWORD", repr=False
     )
@@ -109,6 +172,7 @@ class LedgerSettings(RuntimeSettings):
 
 
 class RecoverySettings(RuntimeSettings):
+    service_name: str = _service_names["recovery"]
     password: str | None = Field(
         default=None, validation_alias="NEXUS_RECOVERY_PASSWORD", repr=False
     )
@@ -159,3 +223,7 @@ def get_recovery_settings() -> RecoverySettings:
 @lru_cache(maxsize=1)
 def get_sandbox_settings() -> SandboxSettings:
     return SandboxSettings()
+
+@lru_cache(maxsize=1)
+def get_observability_settings() -> ObservabilitySettings:
+    return ObservabilitySettings()

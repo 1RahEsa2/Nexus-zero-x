@@ -31,3 +31,17 @@ user = "sandbox_admin"
 [recovery_request]
 url = "http://secure-recovery-service:8000/recovery/request"
 timeout_seconds = 15
+
+[service_names]
+payment = "payment"
+ledger = "ledger"
+recovery = "secure-recovery"
+
+[observability]
+environment = "development"
+release = "nexus-zero-x@0.1.0"
+traces_sample_rate = 1.0
+
+api_base_url = "https://de.sentry.io"
+organization = "rahma-ia"
+project = "nexus-zero-x"
