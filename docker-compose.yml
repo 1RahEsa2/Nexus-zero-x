@@ -37,7 +37,9 @@
         "./database/security/19-recovery_request_actions.sql:/docker-entrypoint-initdb.d/19-recovery_request_actions.sql:ro",
         "./database/security/20-agent_payment_evidence.sql:/docker-entrypoint-initdb.d/20-agent_payment_evidence.sql:ro",
         "./database/security/21-recovery_execution_dispatch.sql:/docker-entrypoint-initdb.d/21-recovery_execution_dispatch.sql:ro",
-        "./database/setup.sql:/docker-entrypoint-initdb.d/99-setup.sql:ro"
+        "./database/setup.sql:/docker-entrypoint-initdb.d/99-setup.sql:ro",
+        "./database/security/22-slack_approval.sql:/docker-entrypoint-initdb.d/22-slack_approval.sql:ro",
+        "./database/security/23-slack_approval_functions.sql:/docker-entrypoint-initdb.d/23-slack_approval_functions.sql:ro",
       ],
       "networks": [
         "live"
@@ -270,9 +272,43 @@
         "OPENROUTER_MODEL": "${OPENROUTER_MODEL}",
         "OPENROUTER_BASE_URL": "${OPENROUTER_BASE_URL:-https://openrouter.ai/api/v1}",
         "SENTRY_DSN": "${SENTRY_DSN:-}",
-        "SENTRY_AUTH_TOKEN": "${SENTRY_AUTH_TOKEN:-}"
+        "SENTRY_AUTH_TOKEN": "${SENTRY_AUTH_TOKEN:-}",
+        "N8N_AGENT_READ_TOKEN": "${N8N_AGENT_READ_TOKEN:-}"
       }
-    }
+    },
+    "slack-bridge": {
+      "image": "nexus-final-services:local",
+      "profiles": [
+        "tools"
+      ],
+      "entrypoint": [
+        "python",
+        "-m",
+        "nexus_zero_x.services.recovery.slack_bridge"
+      ],
+      "command": [
+        "--check"
+      ],
+      "environment": {
+        "NEXUS_SLACK_BRIDGE_PASSWORD": "${NEXUS_SLACK_BRIDGE_PASSWORD:-}",
+        "N8N_APPROVAL_TOKEN": "${N8N_APPROVAL_TOKEN:-}"
+      },
+      "networks": [
+        "live",
+        "agent-egress"
+      ],
+      "depends_on": {
+        "postgres": {
+          "condition": "service_healthy"
+        }
+      },
+      "security_opt": [
+        "no-new-privileges:true"
+      ],
+      "cap_drop": [
+        "ALL"
+      ]
+    },
   },
   "networks": {
     "live": {

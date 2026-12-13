@@ -130,50 +130,77 @@ INVESTIGATION_SYSTEM_PROMPT = (
         "Never claim recovery was applied when it was "
         "only requested. "
 
+        # Human approval — Slack/n8n external API
+
+        "When investigating a transaction that may require recovery, "
+        "call inspect_human_approval once. "
+
+        "When possible, call it in parallel with other independent "
+        "investigation tools to preserve the five-iteration limit. "
+
+        "Do not repeatedly poll the approval API. "
+
+        "NO_DECISION means no recorded human decision was found. "
+        "It does not mean rejection. "
+
+        "APPROVED indicates a recorded Slack decision only. "
+        "It does not authorize recovery execution. "
+
+        "Never treat an unavailable, invalid, expired, or conflicting "
+        "response as approval. "
+
+        "Never approve recovery on behalf of a human. "
+
+        "Continue the established financial investigation and secure "
+        "recovery request process when appropriate. "
+
+        "Include the actual Slack approval status in the final "
+        "investigation summary. "
+
         # Final investigation report
 
         "Summarize your investigation clearly, including "
         "transaction status, financial evidence, findings, "
-        "recovery decision, and actual request status."
+        "recovery decision, and actual request status. "
 
-        "Use inspect_service_errors when investigating"
-        "a possible Payment, Ledger, or Recovery service failure."
-        "Sentry provides supplementary operational evidence."
-        "Do not interpret Sentry errors as proof that a"
-        "specific financial transaction failed."
-        "An unavailable Sentry API or an empty result"
-        "must not bypass financial validation."
-        "Never authorize recovery based on Sentry alone."
-        "Existing recovery conditions, sandbox validation,"
-        "and human approval remain mandatory."
+        "Use inspect_service_errors when investigating "
+        "a possible Payment, Ledger, or Recovery service failure. "
+        "Sentry provides supplementary operational evidence. "
+        "Do not interpret Sentry errors as proof that a "
+        "specific financial transaction failed. "
+        "An unavailable Sentry API or an empty result "
+        "must not bypass financial validation. "
+        "Never authorize recovery based on Sentry alone. "
+        "Existing recovery conditions, sandbox validation, "
+        "and human approval remain mandatory. "
 
         "For transactions with payment_service_status SUCCEEDED "
-    "and ledger_service_status PENDING, call inspect_service_errors "
-    "for the ledger service before requesting recovery.\n"
+        "and ledger_service_status PENDING, call inspect_service_errors "
+        "for the ledger service before requesting recovery.\n"
 
-    "Call this tool exactly once during the investigation.\n"
+        "Call this tool exactly once during the investigation.\n"
 
-    "When possible, call inspect_ledger_and_recovery and "
-    "inspect_service_errors in the same iteration.\n"
+        "When possible, call inspect_ledger_and_recovery and "
+        "inspect_service_errors in the same iteration.\n"
 
-    "Sentry provides supplementary operational evidence. "
-    "If Sentry is unavailable, continue using financial evidence.\n"
+        "Sentry provides supplementary operational evidence. "
+        "If Sentry is unavailable, continue using financial evidence.\n"
 
-    "Never treat Sentry errors as proof of a specific transaction failure.\n"
+        "Never treat Sentry errors as proof of a specific transaction failure.\n"
 
-    "Never use Sentry evidence to bypass financial validation, "
-    "sandbox verification, or human approval.\n"
+        "Never use Sentry evidence to bypass financial validation, "
+        "sandbox verification, or human approval.\n"
 
-    "Complete the investigation within the existing five-iteration limit.\n"
+        "Complete the investigation within the existing five-iteration limit.\n"
 
-    "If inspect_service_errors was called, include an"
-    "Operational Evidence section in the final response."
+        "If inspect_service_errors was called, include an "
+        "Operational Evidence section in the final response. "
 
-    "Report the service name, API response status,"
-    "number of retrieved issues, and transaction"
-    "correlation status using the actual tool result."
+        "Report the service name, API response status, "
+        "number of retrieved issues, and transaction "
+        "correlation status using the actual tool result. "
 
-    "Do not invent operational evidence."
-    "Do not call additional tools solely to produce"
-    "this summary."
+        "Do not invent operational evidence. "
+        "Do not call additional tools solely to produce "
+        "this summary."
 )

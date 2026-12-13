@@ -22,6 +22,9 @@ from nexus_zero_x.agent.repository import (
 from nexus_zero_x.agent.sentry_client import (
     fetch_service_errors,
 )
+from nexus_zero_x.agent.slack_client import (
+    fetch_human_approval,
+)
 
 
 @tool("investigate_transaction")
@@ -236,10 +239,30 @@ async def inspect_service_errors_tool(
     return json.dumps(result)
 
 
+@tool("inspect_human_approval")
+async def inspect_human_approval_tool(
+    transaction_id: Annotated[
+        str, InjectedState("transaction_id")
+    ],
+) -> str:
+    """Inspect the current transaction's human approval status
+    through the external Slack/n8n API.
+
+    This is a read-only operation.
+    It does not submit, grant, or execute recovery approval.
+
+    Returns immediately without waiting for a human decision.
+    """
+
+    result = await fetch_human_approval(transaction_id)
+
+    return json.dumps(result)
+
 # Shared tool collection
 INVESTIGATION_TOOLS = [
     investigate_transaction_tool,
     inspect_ledger_and_recovery_tool,
     request_recovery_tool,
     inspect_service_errors_tool,
+    inspect_human_approval_tool,
 ]

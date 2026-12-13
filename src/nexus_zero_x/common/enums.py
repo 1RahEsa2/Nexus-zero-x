@@ -171,3 +171,46 @@ class AgentMessage(str, Enum):
     UNKNOWN_CLASSIFICATION = (
         "Transaction classification is unknown."
     )
+
+
+# ---------------------------------------------------------------------------
+# Slack / n8n approval API
+# ---------------------------------------------------------------------------
+
+class ApprovalAPIStatus(str, Enum):
+    """External human approval API statuses."""
+
+    APPROVED = "APPROVED"
+    REJECTED = "REJECTED"
+    PENDING = "PENDING"
+    NO_DECISION = "NO_DECISION"
+    EXPIRED = "EXPIRED"
+    CONFLICT = "CONFLICT"
+
+    NOT_CONFIGURED = "NOT_CONFIGURED"
+    INVALID_CONFIGURATION = "INVALID_CONFIGURATION"
+    INVALID_REQUEST = "INVALID_REQUEST"
+    INVALID_RESPONSE = "INVALID_RESPONSE"
+    INVALID_DECISION = "INVALID_DECISION"
+    UNAVAILABLE = "UNAVAILABLE"
+
+
+class ApprovalSource(str, Enum):
+    """Human approval evidence sources."""
+
+    SLACK = "slack"
+    N8N_SLACK = "n8n_slack"
+
+
+class ApprovalHeader(str, Enum):
+    """Authentication headers for the approval API."""
+
+    AGENT_READ = "X-Nexus-Agent-Token"
+    ORCHESTRATOR = "X-Nexus-Approval-Token"
+
+class SlackBridgeStatus(str, Enum):
+    """Internal approval bridge operation statuses."""
+
+    CONNECTED = "CONNECTED"
+    SUBMISSION_UNKNOWN = "SUBMISSION_UNKNOWN"
+    DATABASE_ERROR = "DATABASE_ERROR"

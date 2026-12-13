@@ -45,3 +45,19 @@ traces_sample_rate = 1.0
 api_base_url = "https://de.sentry.io"
 organization = "rahma-ia"
 project = "nexus-zero-x"
+
+[slack_approval]
+base_url = "http://host.docker.internal:5678"
+agent_status_path = "/webhook/nexus-agent-approval"
+request_path = "/webhook/nexus-approval"
+status_path = "/webhook/nexus-approval-status"
+
+approval_timeout_hours = 24
+poll_interval_seconds = 10
+http_timeout_seconds = 15
+
+[slack_bridge]
+db_host = "postgres"
+db_port = 5432
+db_name = "nexus_final_live"
+db_user = "nexus_slack_bridge"

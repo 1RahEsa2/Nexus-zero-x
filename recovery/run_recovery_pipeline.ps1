@@ -1,12 +1,12 @@
 
 param(
-
     [ValidatePattern('^[A-Za-z0-9][A-Za-z0-9_.:-]{0,99}$')]
     [string]$TransactionId,
 
     [ValidateRange(10, 1800)]
-    [int]$WaitSeconds = 600
+    [int]$WaitSeconds = 600,
 
+    [switch]$NonBlocking
 )
 
 $ErrorActionPreference = "Stop"
@@ -268,35 +268,86 @@ ORDER BY transaction_id;
 
 
     # 4. Wait for an independent human decision.
+    
+    # 4. Asynchronous Slack human approval.
 
     Write-Host ""
-    Write-Host "[4] Waiting for human approval..." `
+    Write-Host "[4] Processing Slack human approval..." `
         -ForegroundColor Yellow
 
     Write-Host "Approval ID: $approvalId"
-
-    Write-Host "Open a separate PowerShell window."
-
-    Write-Host "Review the trusted approval evidence."
-
-    Write-Host "Use the authenticated human approval function."
 
     $deadline = (Get-Date).AddSeconds($WaitSeconds)
 
     while ($true) {
 
+        # Verify the authoritative database state.
         $state = Get-RecoveryState -Id $TransactionId
 
         if ($state.approval_id -ne $approvalId) {
-
             throw "Approval identity changed"
-
         }
 
         if ($state.request_status -ne "WAITING_FOR_APPROVAL") {
-
             throw "Recovery request state changed"
+        }
 
+        # Preserve existing manual approval fallback.
+        if ($state.approval_ready -eq $true) {
+
+            Write-Host "HUMAN APPROVAL VERIFIED" `
+                -ForegroundColor Green
+
+            break
+        }
+
+        if ($state.approval_status -eq "REJECTED") {
+            throw "Human rejected recovery. Manual review required."
+        }
+
+        if ($state.approval_status -eq "APPROVED") {
+            throw "Approval expired, consumed or invalid"
+        }
+
+        # Perform one independent asynchronous bridge operation.
+        $bridgeOutput = @(
+
+            docker compose -p nexus-final run `
+                --rm -T --no-deps `
+                slack-bridge `
+                --approval-id "$approvalId"
+
+        )
+
+        if ($LASTEXITCODE -ne 0) {
+            throw "Slack approval bridge failed. Recovery blocked."
+        }
+
+        $bridgeResult = (
+            ($bridgeOutput -join "`n") | ConvertFrom-Json
+        )
+
+        Write-Host "Slack status: $($bridgeResult.status)"
+
+        if ($bridgeResult.status -eq "SUBMISSION_UNKNOWN") {
+
+            Write-Warning "Slack submission could not be confirmed."
+            Write-Warning "Request ID: $($bridgeResult.request_id)"
+            Write-Warning "Manual reconciliation required."
+            Write-Warning "No recovery was executed."
+
+            return
+        }
+
+        # Re-read PostgreSQL after the bridge operation.
+        $state = Get-RecoveryState -Id $TransactionId
+
+        if ($state.approval_id -ne $approvalId) {
+            throw "Approval identity changed"
+        }
+
+        if ($state.request_status -ne "WAITING_FOR_APPROVAL") {
+            throw "Recovery request state changed"
         }
 
         if ($state.approval_ready -eq $true) {
@@ -305,35 +356,38 @@ ORDER BY transaction_id;
                 -ForegroundColor Green
 
             break
-
         }
 
-        if ($state.approval_status -eq "REJECTED") {
+        if ($state.approval_status -eq "REJECTED" -or
+            $bridgeResult.status -eq "REJECTED") {
 
             throw "Human rejected recovery. Manual review required."
-
         }
 
-        if ($state.approval_status -eq "APPROVED") {
+        if ($bridgeResult.status -ne "PENDING") {
 
-            throw "Approval expired, consumed or invalid"
-
+            throw "Invalid Slack authorization state: $($bridgeResult.status)"
         }
 
-        if ((Get-Date) -ge $deadline) {
+        if ($NonBlocking -or (Get-Date) -ge $deadline) {
 
-            Write-Warning "Human approval waiting period ended."
+            Write-Host "RECOVERY PENDING HUMAN APPROVAL"
+            Write-Host "Request UUID: $($bridgeResult.request_id)"
+            Write-Host "Recovery can resume using the same transaction."
 
             Write-Warning "No recovery was executed."
-
             Write-Warning "Service remains isolated."
 
             return
-
         }
 
-        Start-Sleep -Seconds 2
+        $pollSeconds = [int]$bridgeResult.poll_interval_seconds
 
+        if ($pollSeconds -le 0) {
+            throw "Invalid approval polling configuration"
+        }
+
+        Start-Sleep -Seconds $pollSeconds
     }
 
 

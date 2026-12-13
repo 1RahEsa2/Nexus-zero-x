@@ -1,10 +1,10 @@
 """Central configuration; public defaults in TOML, secrets from runtime only."""
 from functools import lru_cache
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 import tomllib
 
-from pydantic import Field
+from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 with Path(__file__).with_name("config.toml").open("rb") as config_file:
@@ -16,6 +16,8 @@ _sandbox = _config["sandbox_validation"]
 _roles = _config["service_roles"]
 _service_names = _config["service_names"]
 _observability = _config["observability"]
+_slack_approval = _config["slack_approval"]
+_slack_bridge = _config["slack_bridge"]
 RECOVERY_REQUEST_URL = _config["recovery_request"]["url"]
 RECOVERY_REQUEST_TIMEOUT = _config["recovery_request"]["timeout_seconds"]
 
@@ -205,20 +207,94 @@ class SandboxSettings(RuntimeSettings):
         }
 
 
+
+class SlackApprovalSettings(RuntimeSettings):
+    """Centralized Slack/n8n approval configuration."""
+
+    base_url: Literal["http://host.docker.internal:5678"] = (
+        _slack_approval["base_url"]
+    )
+
+    agent_status_path: Literal["/webhook/nexus-agent-approval"] = (
+        _slack_approval["agent_status_path"]
+    )
+
+    request_path: Literal["/webhook/nexus-approval"] = (
+        _slack_approval["request_path"]
+    )
+
+    status_path: Literal["/webhook/nexus-approval-status"] = (
+        _slack_approval["status_path"]
+    )
+
+    http_timeout_seconds: float = Field(
+        default=_slack_approval["http_timeout_seconds"],
+        gt=0,
+        le=30,
+    )
+
+    approval_timeout_hours: int = Field(
+        default=_slack_approval["approval_timeout_hours"],
+        gt=0,
+    )
+
+    poll_interval_seconds: int = Field(
+        default=_slack_approval["poll_interval_seconds"],
+        gt=0,
+    )
+
+    agent_read_token: SecretStr = Field(
+        default=SecretStr(""),
+        validation_alias="N8N_AGENT_READ_TOKEN",
+        repr=False,
+    )
+
+    @property
+    def agent_status_url(self) -> str:
+        return self.base_url.rstrip("/") + self.agent_status_path
+
+
+class SlackBridgeSettings(RuntimeSettings):
+    """Restricted recovery approval bridge settings."""
+
+    db_host: str = _slack_bridge["db_host"]
+
+    db_port: int = Field(
+        default=_slack_bridge["db_port"],
+        ge=1,
+        le=65535,
+    )
+
+    db_name: str = _slack_bridge["db_name"]
+
+    db_user: Literal["nexus_slack_bridge"] = (
+        _slack_bridge["db_user"]
+    )
+
+    db_password: SecretStr = Field(
+        validation_alias="NEXUS_SLACK_BRIDGE_PASSWORD",
+        repr=False,
+        min_length=1,
+    )
+
+    approval_token: SecretStr = Field(
+        validation_alias="N8N_APPROVAL_TOKEN",
+        repr=False,
+        min_length=1,
+    )
+
+
 @lru_cache(maxsize=1)
 def get_payment_settings() -> PaymentSettings:
     return PaymentSettings()
-
 
 @lru_cache(maxsize=1)
 def get_ledger_settings() -> LedgerSettings:
     return LedgerSettings()
 
-
 @lru_cache(maxsize=1)
 def get_recovery_settings() -> RecoverySettings:
     return RecoverySettings()
-
 
 @lru_cache(maxsize=1)
 def get_sandbox_settings() -> SandboxSettings:
@@ -227,3 +303,11 @@ def get_sandbox_settings() -> SandboxSettings:
 @lru_cache(maxsize=1)
 def get_observability_settings() -> ObservabilitySettings:
     return ObservabilitySettings()
+
+@lru_cache(maxsize=1)
+def get_slack_approval_settings() -> SlackApprovalSettings:
+    return SlackApprovalSettings()
+
+@lru_cache
+def get_slack_bridge_settings() -> SlackBridgeSettings:
+    return SlackBridgeSettings()
