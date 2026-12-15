@@ -203,6 +203,18 @@ ORDER BY transaction_id;
 
     $state = Get-RecoveryState -Id $TransactionId
 
+    if ($state.request_status -eq "REJECTED" -and
+        $state.approval_status -eq "REJECTED" -and
+        $null -eq $state.used_at -and
+        $state.tx_status -eq "PROCESSING") {
+
+        Write-Host "HUMAN DECISION: REJECTED" -ForegroundColor Yellow
+        Write-Host "Recovery blocked successfully."
+        Write-Host "No recovery executed."
+        Write-Host "Manual review required."
+        return
+    }
+
     if ($state.is_synthetic -ne $true) {
 
         throw "Only synthetic transactions are supported"
@@ -349,7 +361,12 @@ ORDER BY transaction_id;
 
         if ($state.approval_status -eq "REJECTED") {
             Set-RejectedRecoveryRequest -RequestId ([long]$state.request_id) -ApprovalId $approvalId
-            throw "Human rejected recovery. Manual review required."
+            Write-Host "HUMAN DECISION: REJECTED" -ForegroundColor Yellow
+            Write-Host "Recovery blocked successfully."
+            Write-Host "No recovery executed."
+            Write-Host "Payment service remains isolated."
+            Write-Host "Manual review required."
+            return
         }
 
         if ($state.approval_status -eq "APPROVED") {
@@ -409,7 +426,12 @@ ORDER BY transaction_id;
             $bridgeResult.status -eq "REJECTED") {
 
             Set-RejectedRecoveryRequest -RequestId ([long]$state.request_id) -ApprovalId $approvalId
-            throw "Human rejected recovery. Manual review required."
+            Write-Host "HUMAN DECISION: REJECTED" -ForegroundColor Yellow
+            Write-Host "Recovery blocked successfully."
+            Write-Host "No recovery executed."
+            Write-Host "Payment service remains isolated."
+            Write-Host "Manual review required."
+            return
         }
 
         if ($bridgeResult.status -ne "PENDING") {
