@@ -106,6 +106,47 @@ WHERE t.transaction_id = :'tx_id';
     Write-Host "========================================"
 
 
+    function Set-RejectedRecoveryRequest {
+        param(
+            [long]$RequestId,
+            [long]$ApprovalId
+        )
+
+        $sql = "UPDATE nexus_security.recovery_requests AS r
+        SET status = 'REJECTED'
+        FROM nexus_security.recovery_approvals AS a
+        WHERE r.request_id = :'request_id'::BIGINT
+        AND a.approval_id = :'approval_id'::BIGINT
+        AND r.transaction_id = a.transaction_id
+        AND r.proposed_action = a.proposed_action
+        AND r.status = 'WAITING_FOR_APPROVAL'
+        AND a.approval_status = 'REJECTED'
+        AND a.used_at IS NULL
+        AND a.approval_id = (
+            SELECT MAX(b.approval_id)
+            FROM nexus_security.recovery_approvals AS b
+            WHERE b.transaction_id = r.transaction_id
+            AND b.proposed_action = r.proposed_action
+        )
+        RETURNING r.request_id;"
+
+        $result = @(
+            $sql | docker exec -i nexus-final-postgres psql `
+                -X -qAt -v ON_ERROR_STOP=1 `
+                -v "request_id=$RequestId" `
+                -v "approval_id=$ApprovalId" `
+                -U nexus_admin -d nexus_final_live
+        )
+
+        if ($LASTEXITCODE -ne 0 -or
+            $result.Count -ne 1 -or
+            $result[0] -ne "$RequestId") {
+            throw "Rejection reconciliation failed. Recovery blocked."
+        }
+
+        Write-Host "RECOVERY REQUEST MARKED REJECTED"
+    }
+
     # 1. Detect a synthetic incident automatically.
 
     if (-not $TransactionId) {
@@ -307,6 +348,7 @@ ORDER BY transaction_id;
         }
 
         if ($state.approval_status -eq "REJECTED") {
+            Set-RejectedRecoveryRequest -RequestId ([long]$state.request_id) -ApprovalId $approvalId
             throw "Human rejected recovery. Manual review required."
         }
 
@@ -366,6 +408,7 @@ ORDER BY transaction_id;
         if ($state.approval_status -eq "REJECTED" -or
             $bridgeResult.status -eq "REJECTED") {
 
+            Set-RejectedRecoveryRequest -RequestId ([long]$state.request_id) -ApprovalId $approvalId
             throw "Human rejected recovery. Manual review required."
         }
 

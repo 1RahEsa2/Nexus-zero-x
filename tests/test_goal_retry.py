@@ -57,10 +57,12 @@ class GoalRetryTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("do not expose this", str(result))
 
     async def test_last_turn_never_permits_recovery(self):
+        from nexus_zero_x.core.config import AgentRuntimeSettings
+        limit = AgentRuntimeSettings().max_llm_iterations
         bad = AIMessage(content="", tool_calls=[{"name": R, "args": {"action": "MARK_COMPLETED"}, "id": "bad", "type": "tool_call"}])
         model = self.model(bad)
         with patch("nexus_zero_x.agent.nodes.get_llm", return_value=model):
-            result = await reason_about_incident(self.state(agent_iterations=7, task_plan=plan(task(I), task(F, I))))
+            result = await reason_about_incident(self.state(agent_iterations=limit - 1, task_plan=plan(task(I), task(F, I))))
         self.assertTrue(result["reasoning_failed"])
-        self.assertEqual(result["agent_iterations"], 8)
+        self.assertEqual(result["agent_iterations"], limit)
         self.assertNotIn("messages", result)

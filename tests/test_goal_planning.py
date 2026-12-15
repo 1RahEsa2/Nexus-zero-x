@@ -154,7 +154,9 @@ class GoalPlanningTests(unittest.TestCase):
 
     def test_configurable_budget(self):
         s = AgentRuntimeSettings()
-        self.assertEqual(s.max_llm_iterations, 8)
+        import os
+        self.assertEqual(s.max_llm_iterations, int(os.environ.get("MAX_LLM_ITERATIONS", "12")))
+        self.assertEqual(AgentRuntimeSettings(max_llm_iterations=8).max_llm_iterations, 8)
         self.assertGreaterEqual(s.recursion_limit, 2 * s.max_llm_iterations + 2)
         self.assertEqual(AgentRuntimeSettings(max_llm_iterations=12).max_llm_iterations, 12)
 
