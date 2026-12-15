@@ -2,7 +2,8 @@
 param(
     [Parameter(Mandatory=$true)]
     [long]$ApprovalId,
-    [switch]$AfterRejection
+    [switch]$AfterRejection,
+    [switch]$AllowDeferred
 )
 
 $ErrorActionPreference = "Stop"
@@ -23,6 +24,7 @@ try {
     $guardHash = [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($body))).Replace('-', '').ToLowerInvariant()
 } finally { $sha.Dispose() }
 $rejectionMode = if ($AfterRejection) { 'true' } else { 'false' }
+$deferMode = if ($AllowDeferred) { 'true' } else { 'false' }
 
 # 2. Verify recovery or an independently rejected and parked incident.
 
@@ -98,7 +100,7 @@ AND EXISTS (
       AND p.proconfig @> ARRAY['search_path=pg_catalog, pg_temp']
       AND encode(sha256(convert_to(replace(p.prosrc, E'\r\n', E'\n'), 'UTF8')), 'hex') = :'guard_hash'
 )
-AND NOT EXISTS (
+THEN CASE WHEN NOT EXISTS (
     SELECT 1
     FROM public.transactions t
     WHERE t.status IN ('PROCESSING', 'UNCERTAIN')
@@ -107,6 +109,8 @@ AND NOT EXISTS (
 )
 
 THEN 'READY'
+WHEN :'allow_deferred'::boolean THEN 'DEFERRED'
+ELSE 'BLOCKED' END
 ELSE 'BLOCKED'
 END;
 '@
@@ -117,12 +121,27 @@ $result = $sql | docker exec -i nexus-final-postgres psql `
     -v "approval_id=$ApprovalId" `
     -v "after_rejection=$rejectionMode" `
     -v "guard_hash=$guardHash" `
+    -v "allow_deferred=$deferMode" `
     -U nexus_admin `
     -d nexus_final_live
 
-if ($LASTEXITCODE -ne 0 -or $result -cne "READY") {
-    throw "Service restoration blocked"
+if ($LASTEXITCODE -ne 0) { throw "Service restoration validation failed" }
+if ($result -ceq "DEFERRED" -and $AllowDeferred) {
+    $serviceState = docker inspect --format '{{.State.Status}}' nexus-final-payment
+    if ($LASTEXITCODE -ne 0 -or $serviceState -cne 'exited') {
+        throw "Deferred restoration requires isolated payment service"
+    }
+    Write-Host "SERVICE RESTORATION DEFERRED: unresolved incidents remain" -ForegroundColor Yellow
+    [PSCustomObject]@{
+        ApprovalId = $ApprovalId
+        Service = "payment-service"
+        HealthStatus = "NOT_RUN"
+        RestorationPassed = $false
+        RestorationDeferred = $true
+    }
+    return
 }
+if ($result -cne "READY") { throw "Service restoration blocked" }
 
 
 # 2. Start payment service

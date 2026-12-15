@@ -1,7 +1,8 @@
 
 param(
     [Parameter(Mandatory=$true)]
-    [long]$ApprovalId
+    [long]$ApprovalId,
+    [switch]$QueueMode
 )
 
 $ErrorActionPreference = "Stop"
@@ -108,9 +109,10 @@ COMMIT;
     Write-Host "[3] Restoring payment service..."
 
     $restoration = & "$PSScriptRoot\restore_service.ps1" `
-        -ApprovalId $ApprovalId
+        -ApprovalId $ApprovalId -AllowDeferred:$QueueMode
 
-    if ($restoration.RestorationPassed -ne $true) {
+    $deferred = $QueueMode -and $restoration.RestorationDeferred -eq $true
+    if ($restoration.RestorationPassed -ne $true -and -not $deferred) {
 
         throw "Recovery committed but service restoration failed"
 
@@ -203,8 +205,11 @@ RETURNING r.request_id;
 
     Write-Host ""
 
-    Write-Host "RECOVERY PIPELINE COMPLETED" `
-        -ForegroundColor Green
+    if ($deferred) {
+        Write-Host "RECOVERY VERIFIED; PAYMENT REMAINS ISOLATED" -ForegroundColor Yellow
+    } else {
+        Write-Host "RECOVERY PIPELINE COMPLETED" -ForegroundColor Green
+    }
 
     [PSCustomObject]@{
 
@@ -220,9 +225,9 @@ RETURNING r.request_id;
 
         VerificationStatus = "PASSED"
 
-        ServiceStatus = "RESTORED"
+        ServiceStatus = $(if ($deferred) { "DEFERRED_ISOLATED" } else { "RESTORED" })
 
-        PipelinePassed = $true
+        PipelinePassed = (-not $deferred)
 
     }
 

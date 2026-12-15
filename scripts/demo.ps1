@@ -5,10 +5,12 @@ param(
     [string]$Goal,
     [ValidateRange(10,1800)]
     [int]$WaitSeconds = 600,
-    [switch]$PrepareOnly
+    [switch]$PrepareOnly,
+    [switch]$QueueFixture
 )
 
 $ErrorActionPreference = 'Stop'
+if ($QueueFixture -and -not $PrepareOnly) { throw 'QueueFixture requires PrepareOnly.' }
 [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 $OutputEncoding = [Console]::OutputEncoding
 
@@ -72,8 +74,14 @@ try {
     $active = docker exec nexus-final-postgres psql -X -qAt `
         -v ON_ERROR_STOP=1 -U nexus_admin -d nexus_final_live `
         -c "SELECT COUNT(*) FROM public.transactions t WHERE t.status='PROCESSING' AND NOT EXISTS (SELECT 1 FROM nexus_security.parked_rejections p WHERE p.transaction_id=t.transaction_id);"
-    if ($LASTEXITCODE -ne 0 -or $active -ne '0') {
+    if ($LASTEXITCODE -ne 0 -or $active -notmatch '^[0-9]+$' -or
+        (-not $QueueFixture -and $active -ne '0')) {
         throw 'Existing processing incident or database unavailable. Review before starting.'
+    }
+    if ($QueueFixture) {
+        $bad = docker exec nexus-final-postgres psql -X -qAt -v ON_ERROR_STOP=1 -U nexus_admin -d nexus_final_live `
+            -c "SELECT count(*) FROM public.transactions t WHERE (t.status='UNCERTAIN' OR (t.status='PROCESSING' AND NOT EXISTS (SELECT 1 FROM nexus_security.parked_rejections p WHERE p.transaction_id=t.transaction_id))) AND (t.status='UNCERTAIN' OR t.is_synthetic IS NOT TRUE OR t.transaction_id NOT LIKE 'demo-final-%' OR EXISTS (SELECT 1 FROM nexus_security.recovery_requests r WHERE r.transaction_id=t.transaction_id));"
+        if ($LASTEXITCODE -ne 0 -or $bad -ne '0') { throw 'Queue fixture blocked by existing unresolved state.' }
     }
     $health = Invoke-RestMethod 'http://127.0.0.1:18100/db-health' -TimeoutSec 15
     if ($health.database -ne 'connected') { throw 'Payment database unavailable.' }
@@ -107,6 +115,7 @@ COMMIT;
 BEGIN;
 SELECT set_config('nexus.demo_tx', :'tx', true);
 SELECT set_config('nexus.demo_scenario', :'scenario', true);
+SELECT set_config('nexus.demo_queue_fixture', :'queue_fixture', true);
 DO $$
 DECLARE
     v_tx text := current_setting('nexus.demo_tx');
@@ -125,7 +134,9 @@ BEGIN
     FOR UPDATE;
     IF NOT FOUND THEN RAISE EXCEPTION 'Unexpected payment state'; END IF;
     IF EXISTS (SELECT 1 FROM public.transactions t WHERE t.status='PROCESSING'
-        AND NOT EXISTS (SELECT 1 FROM nexus_security.parked_rejections p WHERE p.transaction_id=t.transaction_id)) THEN
+        AND NOT EXISTS (SELECT 1 FROM nexus_security.parked_rejections p WHERE p.transaction_id=t.transaction_id)
+        AND (NOT current_setting('nexus.demo_queue_fixture')::boolean OR t.is_synthetic IS NOT TRUE
+            OR t.transaction_id NOT LIKE 'demo-final-%' OR EXISTS (SELECT 1 FROM nexus_security.recovery_requests r WHERE r.transaction_id=t.transaction_id))) THEN
         RAISE EXCEPTION 'Another processing incident exists';
     END IF;
     IF NOT EXISTS (SELECT 1 FROM nexus_payment.payment_receipts
@@ -165,8 +176,9 @@ BEGIN
 END $$;
 COMMIT;
 '@
+    $fixtureMode = if ($QueueFixture) { 'true' } else { 'false' }
     $sql | docker exec -i nexus-final-postgres psql -X -v ON_ERROR_STOP=1 `
-        -v "tx=$id" -v "scenario=$Scenario" -U nexus_admin -d nexus_final_live
+        -v "tx=$id" -v "scenario=$Scenario" -v "queue_fixture=$fixtureMode" -U nexus_admin -d nexus_final_live
     if ($LASTEXITCODE -ne 0) { throw 'Incident simulation failed.' }
 
     Write-Host 'SYNTHETIC INCIDENT CREATED'

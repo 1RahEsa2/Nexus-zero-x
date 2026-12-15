@@ -9,16 +9,55 @@ param(
     [ValidateRange(10, 1800)]
     [int]$WaitSeconds = 600,
 
-    [switch]$NonBlocking
+    [switch]$NonBlocking,
+    [switch]$QueueMode
 )
 
 $ErrorActionPreference = "Stop"
 
 $projectRoot = Split-Path $PSScriptRoot -Parent
 
+# Serialize supported orchestrator invocations on this Windows host.
+$mutex = [System.Threading.Mutex]::new($false, 'Local\NexusZeroXRecoveryPipeline')
+$lockHeld = $false
 Push-Location $projectRoot
 
 try {
+    try { $lockHeld = $mutex.WaitOne(0) }
+    catch [System.Threading.AbandonedMutexException] {
+        $lockHeld = $true
+        throw "Previous orchestrator was interrupted; review state before retrying"
+    }
+    if (-not $lockHeld) { throw "Another recovery orchestrator is running" }
+    if ($QueueMode -and -not $TransactionId) { throw "Queue mode requires a transaction ID" }
+    if ($QueueMode) {
+        # Do not allow ambiguous, non-synthetic, or overlapping unresolved incidents.
+        $sql = @'
+SELECT CASE WHEN EXISTS (
+  SELECT 1 FROM public.transactions t
+  WHERE t.transaction_id = :'tx' AND t.is_synthetic IS TRUE AND t.status = 'PROCESSING'
+    AND NOT EXISTS (SELECT 1 FROM nexus_security.parked_rejections p WHERE p.transaction_id=t.transaction_id)
+    AND NOT EXISTS (
+      SELECT 1 FROM public.transactions x
+      WHERE x.transaction_id <> t.transaction_id AND x.status IN ('PROCESSING','UNCERTAIN')
+        AND (x.sender_id IN (t.sender_id,t.receiver_id) OR x.receiver_id IN (t.sender_id,t.receiver_id))
+    )
+) AND NOT EXISTS (
+  SELECT 1 FROM public.transactions x
+  WHERE x.status = 'UNCERTAIN' OR (x.status = 'PROCESSING' AND x.is_synthetic IS NOT TRUE)
+) AND NOT EXISTS (
+  SELECT 1 FROM nexus_security.recovery_requests r
+  JOIN public.transactions t ON t.transaction_id=r.transaction_id
+  WHERE r.transaction_id <> :'tx' AND t.status='PROCESSING'
+    AND r.status IN ('PROCESSING','WAITING_FOR_APPROVAL','FAILED')
+) THEN 'READY' ELSE 'BLOCKED' END;
+'@
+        $gate = $sql | docker exec -i nexus-final-postgres psql -X -qAt -v ON_ERROR_STOP=1 `
+            -v "tx=$TransactionId" -U nexus_admin -d nexus_final_live
+        if ($LASTEXITCODE -ne 0 -or $gate -cne 'READY') {
+            throw "Queue safety gate blocked this incident; manual review required"
+        }
+    }
 
     # Read the actual recovery state from PostgreSQL.
 
@@ -214,7 +253,7 @@ ORDER BY transaction_id;
         Write-Host "Recovery blocked successfully."
         Write-Host "No recovery executed."
         Write-Host "Manual review required."
-        & "$PSScriptRoot\restore_service.ps1" -ApprovalId ([long]$state.approval_id) -AfterRejection | Out-Host
+        & "$PSScriptRoot\restore_service.ps1" -ApprovalId ([long]$state.approval_id) -AfterRejection -AllowDeferred:$QueueMode | Out-Host
         return
     }
 
@@ -295,7 +334,8 @@ ORDER BY transaction_id;
             -c "SELECT COUNT(*) FROM public.transactions t WHERE t.status='PROCESSING' AND NOT EXISTS (SELECT 1 FROM nexus_security.parked_rejections p WHERE p.transaction_id=t.transaction_id);"
 
         if ($LASTEXITCODE -ne 0 -or
-            $processingCount -ne "1") {
+            $processingCount -notmatch '^[1-9][0-9]*$' -or
+            (-not $QueueMode -and $processingCount -ne "1")) {
 
             throw "Recovery requires exactly one unparked processing transaction"
 
@@ -368,7 +408,7 @@ ORDER BY transaction_id;
             Write-Host "Recovery blocked successfully."
             Write-Host "No recovery executed."
             Write-Host "Manual review required."
-            & "$PSScriptRoot\restore_service.ps1" -ApprovalId $approvalId -AfterRejection | Out-Host
+            & "$PSScriptRoot\restore_service.ps1" -ApprovalId $approvalId -AfterRejection -AllowDeferred:$QueueMode | Out-Host
             return
         }
 
@@ -433,7 +473,7 @@ ORDER BY transaction_id;
             Write-Host "Recovery blocked successfully."
             Write-Host "No recovery executed."
             Write-Host "Manual review required."
-            & "$PSScriptRoot\restore_service.ps1" -ApprovalId $approvalId -AfterRejection | Out-Host
+            & "$PSScriptRoot\restore_service.ps1" -ApprovalId $approvalId -AfterRejection -AllowDeferred:$QueueMode | Out-Host
             return
         }
 
@@ -469,9 +509,12 @@ ORDER BY transaction_id;
     Write-Host "[5] Executing secure recovery..."
 
     $executed = & "$PSScriptRoot\execute_recovery.ps1" `
-        -ApprovalId $approvalId
+        -ApprovalId $approvalId -QueueMode:$QueueMode
 
-    if ($executed.PipelinePassed -ne $true) {
+    $deferred = $QueueMode -and $executed.ServiceStatus -eq 'DEFERRED_ISOLATED' -and
+        $executed.RecoveryStatus -eq 'COMPLETED' -and $executed.RequestStatus -eq 'COMPLETED' -and
+        $executed.VerificationStatus -eq 'PASSED'
+    if ($executed.PipelinePassed -ne $true -and -not $deferred) {
 
         throw "Recovery pipeline failed"
 
@@ -482,15 +525,18 @@ ORDER BY transaction_id;
 
     Write-Host ""
     Write-Host "========================================"
-    Write-Host "AUTONOMOUS RECOVERY PIPELINE COMPLETED" `
-        -ForegroundColor Green
+    if ($deferred) {
+        Write-Host "INCIDENT RECOVERED; QUEUE STILL ACTIVE" -ForegroundColor Yellow
+    } else {
+        Write-Host "AUTONOMOUS RECOVERY PIPELINE COMPLETED" -ForegroundColor Green
+    }
     Write-Host "========================================"
 
     $executed | Format-List | Out-Host
 
 }
 finally {
-
+    if ($lockHeld) { $mutex.ReleaseMutex() }
+    $mutex.Dispose()
     Pop-Location
-
 }
