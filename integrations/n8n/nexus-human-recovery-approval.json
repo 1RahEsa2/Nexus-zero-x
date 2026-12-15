@@ -1,0 +1,508 @@
+{
+  "name": "NEXUS - Human Recovery Approval",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "nexus-approval",
+        "authentication": "headerAuth",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        -96,
+        -288
+      ],
+      "id": "2efb93b9-a578-4a50-b82d-2bbec85b1fb2",
+      "name": "Webhook",
+      "webhookId": "b2002283-b6e0-4d54-a455-4229857ae45f"
+    },
+    {
+      "parameters": {
+        "operation": "sendAndWait",
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "value": "REPLACE_WITH_SLACK_CHANNEL_ID",
+          "mode": "id"
+        },
+        "message": "=\n{{ `🔐 *NEXUS ZERO X — Human Recovery Approval*\n\n⚠️ *Financial recovery authorization required*\n\n*Approval ID:* ${$json.approval_id}\n*Transaction:* ${$json.transaction_id}\n*Proposed Action:* ${$json.proposed_action}\n*Evidence ID:* ${$json.evidence_id}\n*Sandbox Validation:* ${$json.validation_status}\n\n*Request ID:* ${$json.request_id}\n*Expires At (UTC):* ${$json.expires_at}\n\nPlease review the recovery evidence before approving or rejecting this request.\n\nApproval authorizes the secure recovery pipeline to continue. It does not directly modify financial balances.` }}\n",
+        "approvalOptions": {
+          "values": {
+            "approvalType": "double"
+          }
+        },
+        "captureResponder": true,
+        "approvers": [
+          "REPLACE_WITH_SLACK_USER_ID"
+        ],
+        "options": {
+          "limitWaitTime": {
+            "values": {
+              "resumeAmount": 24
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.7,
+      "position": [
+        240,
+        -288
+      ],
+      "id": "3fff26c6-506e-4673-84ce-c6552ac80c82",
+      "name": "Send message and wait for response",
+      "webhookId": "b9766a3c-1a58-43dd-871b-5998b33439cb"
+    },
+    {
+      "parameters": {
+        "jsCode": "\nconst body = $input.first().json.body;\n\nif (!body) {\n    throw new Error(\"Missing request body\");\n}\n\nconst allowedActions = [\n    \"MARK_COMPLETED\",\n    \"RESTORE_MISSING_LEDGER\"\n];\n\n// Validate request identity and trusted evidence.\nif (\n    typeof body.request_id !== \"string\" ||\n    !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(body.request_id) ||\n\n    !Number.isSafeInteger(body.approval_id) ||\n    body.approval_id <= 0 ||\n\n    !Number.isSafeInteger(body.evidence_id) ||\n    body.evidence_id <= 0 ||\n\n    typeof body.transaction_id !== \"string\" ||\n    !/^[a-zA-Z0-9_-]{1,128}$/.test(body.transaction_id) ||\n\n    !allowedActions.includes(body.proposed_action) ||\n\n    body.validation_status !== \"PASSED\"\n) {\n    throw new Error(\"Invalid recovery approval request\");\n}\n\n// Use the authoritative PostgreSQL timestamps.\nconst requestedAt = Date.parse(body.requested_at);\nconst expiresAt = Date.parse(body.expires_at);\nconst now = Date.now();\n\n// Validate the approval deadline.\nif (\n    !Number.isFinite(requestedAt) ||\n    !Number.isFinite(expiresAt) ||\n    requestedAt > now ||\n    expiresAt <= now ||\n    expiresAt <= requestedAt ||\n    expiresAt - requestedAt > 24 * 60 * 60 * 1000\n) {\n    throw new Error(\"Invalid approval deadline\");\n}\n\n// Return the validated request to Slack.\nreturn [{\n    json: {\n        request_id: body.request_id,\n        approval_id: body.approval_id,\n        transaction_id: body.transaction_id,\n        proposed_action: body.proposed_action,\n        evidence_id: body.evidence_id,\n        validation_status: body.validation_status,\n\n        requested_at: new Date(requestedAt).toISOString(),\n        expires_at: new Date(expiresAt).toISOString()\n    }\n}];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        64,
+        -288
+      ],
+      "id": "3f564095-1d22-4e4a-b80f-7825730a69cd",
+      "name": "Validate Request"
+    },
+    {
+      "parameters": {
+        "jsCode": "\nconst request = $('Validate Request').first().json;\nconst response = $input.first().json.data;\n\nconst AUTHORIZED_USER_ID = \"REPLACE_WITH_SLACK_USER_ID\";\nconst AUTHORIZED_CHANNEL_ID = \"REPLACE_WITH_SLACK_CHANNEL_ID\";\n\nif (!response) {\n    throw new Error(\"No Slack decision received\");\n}\n\nif (response.responder?.source !== \"slack\") {\n    throw new Error(\"Unverified response source\");\n}\n\nif (response.responder?.id !== AUTHORIZED_USER_ID) {\n    throw new Error(\"Unauthorized approver\");\n}\n\nif (response.channel !== AUTHORIZED_CHANNEL_ID) {\n    throw new Error(\"Unexpected Slack channel\");\n}\n\nif (typeof response.approved !== \"boolean\") {\n    throw new Error(\"Invalid approval decision\");\n}\n\nconst respondedAt = Date.parse(response.respondedAt);\nconst requestedAt = Date.parse(request.requested_at);\nconst expiresAt = Date.parse(request.expires_at);\n\nif (\n    !Number.isFinite(respondedAt) ||\n    respondedAt < requestedAt ||\n    respondedAt > expiresAt ||\n    Date.now() > expiresAt\n) {\n    throw new Error(\"Expired or invalid approval response\");\n}\n\nif (!response.messageId) {\n    throw new Error(\"Missing Slack message identity\");\n}\n\nreturn [{\n    json: {\n        request_id: request.request_id,\n        approval_id: request.approval_id,\n        transaction_id: request.transaction_id,\n        evidence_id: request.evidence_id,\n        proposed_action: request.proposed_action,\n        decision: response.approved\n            ? \"APPROVED\"\n            : \"REJECTED\",\n        approver_id: response.responder.id,\n        channel_id: response.channel,\n        message_id: response.messageId,\n        responded_at: response.respondedAt,\n        expires_at: request.expires_at,\n        source: \"slack\"\n    }\n}];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        464,
+        -288
+      ],
+      "id": "e202a540-4339-433d-9d36-724e995574f4",
+      "name": "Validate Decision"
+    },
+    {
+      "parameters": {
+        "dataTableId": {
+          "__rl": true,
+          "value": "RESELECT_DATA_TABLE",
+          "mode": "list",
+          "cachedResultName": "nexus_approval_decisions"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "request_id",
+              "displayName": "request_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "approval_id",
+              "displayName": "approval_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "transaction_id",
+              "displayName": "transaction_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "evidence_id",
+              "displayName": "evidence_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "proposed_action",
+              "displayName": "proposed_action",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "decision",
+              "displayName": "decision",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "approver_id",
+              "displayName": "approver_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "channel_id",
+              "displayName": "channel_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "message_id",
+              "displayName": "message_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "responded_at",
+              "displayName": "responded_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "expires_at",
+              "displayName": "expires_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "source",
+              "displayName": "source",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        688,
+        -288
+      ],
+      "id": "c0892adb-8189-42c4-9ad0-b3b9addad071",
+      "name": "Insert row"
+    },
+    {
+      "parameters": {
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "value": "RESELECT_DATA_TABLE",
+          "mode": "list",
+          "cachedResultName": "nexus_approval_decisions"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "request_id",
+              "keyValue": "={{ $('Status Webhook').first().json.body.request_id }}"
+            }
+          ]
+        },
+        "returnAll": true
+      },
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        128,
+        -64
+      ],
+      "id": "4a30a101-8cda-4959-9095-26fa3600112c",
+      "name": "Get row(s)",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "jsCode": "\nconst requestId = $('Status Webhook').first().json.body?.request_id;\n\nif (\n    typeof requestId !== \"string\" ||\n    !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(requestId)\n) {\n    return [{ json: { status: \"INVALID_REQUEST\" } }];\n}\n\nconst rows = $input.all()\n    .map(item => item.json)\n    .filter(row => row.request_id === requestId);\n\nif (rows.length === 0) {\n    return [{\n        json: {\n            status: \"PENDING\",\n            request_id: requestId\n        }\n    }];\n}\n\nif (rows.length !== 1) {\n    return [{\n        json: {\n            status: \"CONFLICT\",\n            request_id: requestId\n        }\n    }];\n}\n\nconst row = rows[0];\n\nif (\n    ![\"APPROVED\", \"REJECTED\"].includes(row.decision) ||\n    row.approver_id !== \"REPLACE_WITH_SLACK_USER_ID\" ||\n    row.channel_id !== \"REPLACE_WITH_SLACK_CHANNEL_ID\" ||\n    row.source !== \"slack\" ||\n    !row.message_id\n) {\n    return [{ json: { status: \"INVALID_DECISION\" } }];\n}\n\nconst expiresAt = Date.parse(row.expires_at);\nconst respondedAt = Date.parse(row.responded_at);\n\nif (\n    !Number.isFinite(expiresAt) ||\n    !Number.isFinite(respondedAt) ||\n    respondedAt > expiresAt ||\n    respondedAt > Date.now() ||\n    Date.now() >= expiresAt\n) {\n    return [{\n        json: {\n            status: \"EXPIRED\",\n            request_id: requestId\n        }\n    }];\n}\n\nreturn [{\n    json: {\n        status: row.decision,\n        request_id: row.request_id,\n        approval_id: row.approval_id,\n        transaction_id: row.transaction_id,\n        evidence_id: row.evidence_id,\n        proposed_action: row.proposed_action,\n        approver_id: row.approver_id,\n        channel_id: row.channel_id,\n        message_id: row.message_id,\n        responded_at: row.responded_at,\n        expires_at: row.expires_at,\n        source: row.source\n    }\n}];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        352,
+        -64
+      ],
+      "id": "9883418e-1108-4449-b437-d0e64701b981",
+      "name": "Format Approval Status"
+    },
+    {
+      "parameters": {
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        576,
+        -64
+      ],
+      "id": "52e69bae-59e7-4bfc-b87e-b199f25e51c4",
+      "name": "Respond to Webhook"
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "nexus-approval-status",
+        "authentication": "headerAuth",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        -96,
+        -64
+      ],
+      "id": "387295df-2652-4fda-8cb1-0c2c72c0ec1b",
+      "name": "Status Webhook",
+      "webhookId": "b94b2d90-6586-42f7-b8dd-88a0eacce5a1"
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "nexus-agent-approval",
+        "authentication": "headerAuth",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        -112,
+        112
+      ],
+      "id": "7f88bb3e-e4e8-408c-a0ea-960f3bc22ff5",
+      "name": "Agent Webhook",
+      "webhookId": "61c62620-9ce8-4151-8d74-edd0b41e6917"
+    },
+    {
+      "parameters": {
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "value": "RESELECT_DATA_TABLE",
+          "mode": "list",
+          "cachedResultName": "nexus_approval_decisions"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "transaction_id",
+              "keyValue": "={{ $('Agent Webhook').first().json.body.transaction_id }}"
+            }
+          ]
+        },
+        "returnAll": true
+      },
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        112,
+        112
+      ],
+      "id": "5934c450-de88-4aec-9396-46ed93fbe93d",
+      "name": "Get row(s)1",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "jsCode": "\nconst transactionId =\n    $('Agent Webhook').first().json.body?.transaction_id;\n\nif (\n    typeof transactionId !== \"string\" ||\n    !/^[a-zA-Z0-9_-]{1,128}$/.test(transactionId)\n) {\n    return [{\n        json: { status: \"INVALID_REQUEST\" }\n    }];\n}\n\nconst rows = $input.all()\n    .map(item => item.json)\n    .filter(row => row.transaction_id === transactionId);\n\nif (rows.length === 0) {\n    return [{\n        json: {\n            status: \"NO_DECISION\",\n            transaction_id: transactionId\n        }\n    }];\n}\n\nif (rows.length !== 1) {\n    return [{\n        json: {\n            status: \"CONFLICT\",\n            transaction_id: transactionId\n        }\n    }];\n}\n\nconst row = rows[0];\n\nif (\n    ![\"APPROVED\", \"REJECTED\"].includes(row.decision) ||\n    row.approver_id !== \"REPLACE_WITH_SLACK_USER_ID\" ||\n    row.channel_id !== \"REPLACE_WITH_SLACK_CHANNEL_ID\" ||\n    row.source !== \"slack\" ||\n    !row.message_id\n) {\n    return [{\n        json: { status: \"INVALID_DECISION\" }\n    }];\n}\n\nconst expiresAt = Date.parse(row.expires_at);\nconst respondedAt = Date.parse(row.responded_at);\n\nif (\n    !Number.isFinite(expiresAt) ||\n    !Number.isFinite(respondedAt) ||\n    respondedAt > expiresAt ||\n    respondedAt > Date.now() ||\n    Date.now() >= expiresAt\n) {\n    return [{\n        json: {\n            status: \"EXPIRED\",\n            transaction_id: transactionId\n        }\n    }];\n}\n\nreturn [{\n    json: {\n        status: row.decision,\n        transaction_id: transactionId,\n        approval_id: row.approval_id,\n        proposed_action: row.proposed_action,\n        responded_at: row.responded_at,\n        source: \"slack\",\n        execution_authorized: false\n    }\n}];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        336,
+        112
+      ],
+      "id": "d2e13991-61f4-448e-b392-eb9d44974016",
+      "name": "Format Agent Approval"
+    },
+    {
+      "parameters": {
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        560,
+        112
+      ],
+      "id": "9cc64323-de06-481a-bb81-eaa63976d7dd",
+      "name": "Respond to Webhook1"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Validate Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Request": {
+      "main": [
+        [
+          {
+            "node": "Send message and wait for response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send message and wait for response": {
+      "main": [
+        [
+          {
+            "node": "Validate Decision",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Decision": {
+      "main": [
+        [
+          {
+            "node": "Insert row",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get row(s)": {
+      "main": [
+        [
+          {
+            "node": "Format Approval Status",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Approval Status": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Status Webhook": {
+      "main": [
+        [
+          {
+            "node": "Get row(s)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Agent Webhook": {
+      "main": [
+        [
+          {
+            "node": "Get row(s)1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get row(s)1": {
+      "main": [
+        [
+          {
+            "node": "Format Agent Approval",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Agent Approval": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false,
+    "timeSavedMode": "fixed",
+    "callerPolicy": "workflowsFromSameOwner"
+  },
+  "nodeGroups": [],
+  "tags": []
+}
