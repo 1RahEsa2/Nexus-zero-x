@@ -141,6 +141,7 @@ class ClassificationType(str, Enum):
 class RecoveryAction(str, Enum):
     """Actions the recovery agent may recommend."""
     MARK_COMPLETED = "MARK_COMPLETED"
+    RESTORE_MISSING_LEDGER = "RESTORE_MISSING_LEDGER"
     NO_ACTION = "NO_ACTION"
     POST_LEDGER_ENTRY = "POST_LEDGER_ENTRY"
     VERIFY_PAYMENT_STATUS = "VERIFY_PAYMENT_STATUS"
@@ -214,3 +215,17 @@ class SlackBridgeStatus(str, Enum):
     CONNECTED = "CONNECTED"
     SUBMISSION_UNKNOWN = "SUBMISSION_UNKNOWN"
     DATABASE_ERROR = "DATABASE_ERROR"
+
+
+class AgentCapability(str, Enum):
+    INVESTIGATE = "investigate_transaction"
+    FINANCIAL_EVIDENCE = "inspect_ledger_and_recovery"
+    OPERATIONAL_EVIDENCE = "inspect_service_errors"
+    HUMAN_STATUS = "inspect_human_approval"
+    REQUEST = "request_recovery"
+
+
+class PlanTaskStatus(str, Enum):
+    PENDING = "PENDING"
+    RETURNED = "RETURNED"
+    ERROR = "ERROR"

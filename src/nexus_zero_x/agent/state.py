@@ -19,7 +19,7 @@ from nexus_zero_x.common.enums import (
     PaymentStatus,
     TransactionScenario,
     TransactionStatus,
-    RecoveryAction
+    RecoveryAction,
 )
 
 
@@ -128,6 +128,13 @@ class RecoveryAgentState(TypedDict, total=False):
     transaction_id: str
     incident_id: str | None
     correlation_id: str | None
+    goal: str
+    task_plan: dict[str, Any]
+    plan_history: Annotated[list[dict[str, Any]], add]
+    tool_results: dict[str, dict[str, Any]]
+    planning_failed: bool
+    reasoning_failed: bool
+    allow_recovery_request: bool
 
     posted_pair: bool
     transaction: TransactionSnapshot | None

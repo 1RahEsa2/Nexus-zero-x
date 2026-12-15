@@ -3,6 +3,9 @@ param(
     [ValidatePattern('^[A-Za-z0-9][A-Za-z0-9_.:-]{0,99}$')]
     [string]$TransactionId,
 
+    [ValidateLength(1, 2000)]
+    [string]$Goal,
+
     [ValidateRange(10, 1800)]
     [int]$WaitSeconds = 600,
 
@@ -180,9 +183,11 @@ ORDER BY transaction_id;
 
         Write-Host "[2] Starting autonomous AI investigation..."
 
+        $goalArgs = @()
+        if ($Goal) { $goalArgs = @('-e', "RECOVERY_GOAL=$Goal") }
         docker compose -p nexus-final run `
             --rm -T --no-deps `
-            -e "TRANSACTION_ID=$TransactionId" `
+            -e "TRANSACTION_ID=$TransactionId" @goalArgs `
             --entrypoint python `
             agent -m nexus_zero_x.agent |
             Out-Host

@@ -1,8 +1,11 @@
 param(
     [ValidateSet('MARK_COMPLETED','RESTORE_MISSING_LEDGER')]
     [string]$Scenario = 'RESTORE_MISSING_LEDGER',
+    [ValidateLength(1,2000)]
+    [string]$Goal,
     [ValidateRange(10,1800)]
-    [int]$WaitSeconds = 600
+    [int]$WaitSeconds = 600,
+    [switch]$PrepareOnly
 )
 
 $ErrorActionPreference = 'Stop'
@@ -166,9 +169,15 @@ COMMIT;
     if ($LASTEXITCODE -ne 0) { throw 'Incident simulation failed.' }
 
     Write-Host 'SYNTHETIC INCIDENT CREATED'
+    Write-Host "Transaction: $id"
+    if ($PrepareOnly) {
+        Write-Host 'Fixture prepared only; no Agent or recovery execution was started.'
+        return
+    }
     Write-Host 'Starting the existing autonomous recovery pipeline.'
-    & (Join-Path $projectRoot 'recovery/run_recovery_pipeline.ps1') `
-        -TransactionId $id -WaitSeconds $WaitSeconds
+    $pipelineArgs = @{ TransactionId = $id; WaitSeconds = $WaitSeconds }
+    if ($Goal) { $pipelineArgs.Goal = $Goal }
+    & (Join-Path $projectRoot 'recovery/run_recovery_pipeline.ps1') @pipelineArgs
 
     # Independent read-only confirmation; do not report PASS on timeout/no request.
     $sql = @'

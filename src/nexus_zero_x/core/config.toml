@@ -61,3 +61,6 @@ db_host = "postgres"
 db_port = 5432
 db_name = "nexus_final_live"
 db_user = "nexus_slack_bridge"
+[agent]
+max_llm_iterations = 12
+default_recovery_goal = "Investigate this financial incident and request a supported recovery only if the actual evidence permits it; otherwise report no action or manual review."

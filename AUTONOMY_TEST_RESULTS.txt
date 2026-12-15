@@ -1,0 +1,79 @@
+NEXUS ZERO X — actual sandbox verification
+Dataset:
+{
+  "raw_rows": 500,
+  "augmented_rows": 500,
+  "original_rows": 500,
+  "generated_rows": 0,
+  "scenarios": {
+    "COMPLETED": 407,
+    "LEDGER_PENDING": 47,
+    "UNCERTAIN": 19,
+    "PAYMENT_FAILED": 27
+  },
+  "sample_original": "PS-000001",
+  "sample_generated": null,
+  "nonexistent_in_csv": "NEXUS-NONEXISTENT-CHECK",
+  "raw_sha256": "9ad890760a1faf5afd06001012dd37b7a5ea10416d98efd1bfc451e4e579ddc1",
+  "augmented_sha256": "d6226669c80d034feda0a5e35ba93da7c42cac85e9e85fbadf2a0fae13a667f5",
+  "csv_integrity": "PASS",
+  "database_availability": "NOT_TESTED"
+}
+
+Unit tests:
+test_adaptation_removes_unsupported_request (test_goal_planning.GoalPlanningTests.test_adaptation_removes_unsupported_request) ... ok
+test_applied_recovery_blocks_repetition (test_goal_planning.GoalPlanningTests.test_applied_recovery_blocks_repetition) ... ok
+test_configurable_budget (test_goal_planning.GoalPlanningTests.test_configurable_budget) ... ok
+test_conflicting_receipt_and_duplicate (test_goal_planning.GoalPlanningTests.test_conflicting_receipt_and_duplicate) ... ok
+test_different_plans_change_eligible_tools (test_goal_planning.GoalPlanningTests.test_different_plans_change_eligible_tools) ... ok
+test_duplicate_cyclic_malformed_plans (test_goal_planning.GoalPlanningTests.test_duplicate_cyclic_malformed_plans) ... ok
+test_dynamic_initial_plan_limits_ready_tools (test_goal_planning.GoalPlanningTests.test_dynamic_initial_plan_limits_ready_tools) ... ok
+test_external_calls_required_before_request (test_goal_planning.GoalPlanningTests.test_external_calls_required_before_request) ... ok
+test_healthy (test_goal_planning.GoalPlanningTests.test_healthy) ... ok
+test_invalid_or_unplanned_tool_call (test_goal_planning.GoalPlanningTests.test_invalid_or_unplanned_tool_call) ... ok
+test_investigation_only (test_goal_planning.GoalPlanningTests.test_investigation_only) ... ok
+test_missing_receipt (test_goal_planning.GoalPlanningTests.test_missing_receipt) ... ok
+test_not_found (test_goal_planning.GoalPlanningTests.test_not_found) ... ok
+test_pending_requires_ledger_service (test_goal_planning.GoalPlanningTests.test_pending_requires_ledger_service) ... ok
+test_rejected_or_conflicting_human_status (test_goal_planning.GoalPlanningTests.test_rejected_or_conflicting_human_status) ... ok
+test_request_dependencies_must_precede_request (test_goal_planning.GoalPlanningTests.test_request_dependencies_must_precede_request) ... ok
+test_supported_mark_completed (test_goal_planning.GoalPlanningTests.test_supported_mark_completed) ... ok
+test_supported_missing_ledger (test_goal_planning.GoalPlanningTests.test_supported_missing_ledger) ... ok
+test_unavailable_external_api_is_not_approval (test_goal_planning.GoalPlanningTests.test_unavailable_external_api_is_not_approval) ... ok
+test_uncertain_failed_nonsynthetic (test_goal_planning.GoalPlanningTests.test_uncertain_failed_nonsynthetic) ... ok
+test_wrong_recovery_action (test_goal_planning.GoalPlanningTests.test_wrong_recovery_action) ... ok
+
+----------------------------------------------------------------------
+Ran 21 tests in 0.003s
+
+OK
+
+Graph integration attempt:
+test_goal_graph (unittest.loader._FailedTest.test_goal_graph) ... ERROR
+
+======================================================================
+ERROR: test_goal_graph (unittest.loader._FailedTest.test_goal_graph)
+----------------------------------------------------------------------
+ImportError: Failed to import test module: test_goal_graph
+Traceback (most recent call last):
+  File "/usr/lib/python3.13/unittest/loader.py", line 396, in _find_test_path
+    module = self._get_module_from_name(name)
+  File "/usr/lib/python3.13/unittest/loader.py", line 339, in _get_module_from_name
+    __import__(name)
+    ~~~~~~~~~~^^^^^^
+  File "/mnt/data/work/Nexus-zero-x-nexus-004R/tests/test_goal_graph.py", line 17, in <module>
+    from langchain_core.messages import AIMessage
+ModuleNotFoundError: No module named 'langchain_core'
+
+
+----------------------------------------------------------------------
+Ran 1 test in 0.000s
+
+FAILED (errors=1)
+
+Dependency installation attempt:
+WARNING: The directory '/home/oai/.cache/pip' or its parent directory is not owned or is not writable by the current user. The cache has been disabled. Check the permissions and owner of that directory. If executing pip with sudo, you should use sudo's -H flag.
+ERROR: Could not find a version that satisfies the requirement langgraph (from versions: none)
+ERROR: No matching distribution found for langgraph
+
+No Docker, no PowerShell, no live .env or database.

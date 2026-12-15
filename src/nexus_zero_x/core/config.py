@@ -311,3 +311,17 @@ def get_slack_approval_settings() -> SlackApprovalSettings:
 @lru_cache
 def get_slack_bridge_settings() -> SlackBridgeSettings:
     return SlackBridgeSettings()
+
+
+class AgentRuntimeSettings(RuntimeSettings):
+    recovery_goal: str = Field(default=_config["agent"]["default_recovery_goal"], min_length=1, max_length=2000)
+    max_llm_iterations: int = Field(default=_config["agent"]["max_llm_iterations"], ge=3, le=32)
+
+    @property
+    def recursion_limit(self) -> int:
+        return 3 * self.max_llm_iterations + 5
+
+
+@lru_cache(maxsize=1)
+def get_agent_settings() -> AgentRuntimeSettings:
+    return AgentRuntimeSettings()
