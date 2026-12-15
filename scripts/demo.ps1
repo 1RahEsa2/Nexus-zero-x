@@ -68,10 +68,10 @@ try {
     Write-Host "Scenario: $Scenario"
     Write-Host "Transaction: $id"
 
-    # No other processing incident may be present in the single-incident MVP.
+    # Allow previously rejected, parked incidents; keep one active recovery at a time.
     $active = docker exec nexus-final-postgres psql -X -qAt `
         -v ON_ERROR_STOP=1 -U nexus_admin -d nexus_final_live `
-        -c "SELECT COUNT(*) FROM public.transactions WHERE status='PROCESSING';"
+        -c "SELECT COUNT(*) FROM public.transactions t WHERE t.status='PROCESSING' AND NOT EXISTS (SELECT 1 FROM nexus_security.parked_rejections p WHERE p.transaction_id=t.transaction_id);"
     if ($LASTEXITCODE -ne 0 -or $active -ne '0') {
         throw 'Existing processing incident or database unavailable. Review before starting.'
     }
@@ -124,7 +124,8 @@ BEGIN
       AND ledger_service_status='POSTED'
     FOR UPDATE;
     IF NOT FOUND THEN RAISE EXCEPTION 'Unexpected payment state'; END IF;
-    IF EXISTS (SELECT 1 FROM public.transactions WHERE status='PROCESSING') THEN
+    IF EXISTS (SELECT 1 FROM public.transactions t WHERE t.status='PROCESSING'
+        AND NOT EXISTS (SELECT 1 FROM nexus_security.parked_rejections p WHERE p.transaction_id=t.transaction_id)) THEN
         RAISE EXCEPTION 'Another processing incident exists';
     END IF;
     IF NOT EXISTS (SELECT 1 FROM nexus_payment.payment_receipts
@@ -178,6 +179,19 @@ COMMIT;
     $pipelineArgs = @{ TransactionId = $id; WaitSeconds = $WaitSeconds }
     if ($Goal) { $pipelineArgs.Goal = $Goal }
     & (Join-Path $projectRoot 'recovery/run_recovery_pipeline.ps1') @pipelineArgs
+
+    # A verified rejection is a normal outcome, not a successful recovery.
+    $parkedSql = "SELECT EXISTS (SELECT 1 FROM nexus_security.parked_rejections WHERE transaction_id=:'tx');"
+    $parked = @($parkedSql | docker exec -i nexus-final-postgres psql -X -qAt `
+        -v ON_ERROR_STOP=1 -v "tx=$id" -U nexus_admin -d nexus_final_live)
+    if ($LASTEXITCODE -ne 0 -or $parked.Count -ne 1) { throw 'Rejection verification failed.' }
+    if ($parked[0] -ceq 't') {
+        $health = Invoke-RestMethod 'http://127.0.0.1:18100/db-health' -TimeoutSec 15
+        if ($health.database -ne 'connected') { throw 'Payment service is not restored.' }
+        Write-Host 'FINAL DEMO: REJECTED; ACCOUNTS QUARANTINED; SERVICE AVAILABLE' -ForegroundColor Yellow
+        Write-Host 'Manual review required; no recovery performed.'
+        return
+    }
 
     # Independent read-only confirmation; do not report PASS on timeout/no request.
     $sql = @'

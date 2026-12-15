@@ -161,6 +161,8 @@ FROM public.transactions
 WHERE is_synthetic IS TRUE
 
 AND status = 'PROCESSING'
+AND NOT EXISTS (SELECT 1 FROM nexus_security.parked_rejections p
+                WHERE p.transaction_id = transactions.transaction_id)
 
 ORDER BY transaction_id;
 '@
@@ -212,6 +214,7 @@ ORDER BY transaction_id;
         Write-Host "Recovery blocked successfully."
         Write-Host "No recovery executed."
         Write-Host "Manual review required."
+        & "$PSScriptRoot\restore_service.ps1" -ApprovalId ([long]$state.approval_id) -AfterRejection | Out-Host
         return
     }
 
@@ -289,12 +292,12 @@ ORDER BY transaction_id;
             -v ON_ERROR_STOP=1 `
             -U nexus_admin `
             -d nexus_final_live `
-            -c "SELECT COUNT(*) FROM public.transactions WHERE status='PROCESSING';"
+            -c "SELECT COUNT(*) FROM public.transactions t WHERE t.status='PROCESSING' AND NOT EXISTS (SELECT 1 FROM nexus_security.parked_rejections p WHERE p.transaction_id=t.transaction_id);"
 
         if ($LASTEXITCODE -ne 0 -or
             $processingCount -ne "1") {
 
-            throw "Recovery requires exactly one processing transaction"
+            throw "Recovery requires exactly one unparked processing transaction"
 
         }
 
@@ -364,8 +367,8 @@ ORDER BY transaction_id;
             Write-Host "HUMAN DECISION: REJECTED" -ForegroundColor Yellow
             Write-Host "Recovery blocked successfully."
             Write-Host "No recovery executed."
-            Write-Host "Payment service remains isolated."
             Write-Host "Manual review required."
+            & "$PSScriptRoot\restore_service.ps1" -ApprovalId $approvalId -AfterRejection | Out-Host
             return
         }
 
@@ -429,8 +432,8 @@ ORDER BY transaction_id;
             Write-Host "HUMAN DECISION: REJECTED" -ForegroundColor Yellow
             Write-Host "Recovery blocked successfully."
             Write-Host "No recovery executed."
-            Write-Host "Payment service remains isolated."
             Write-Host "Manual review required."
+            & "$PSScriptRoot\restore_service.ps1" -ApprovalId $approvalId -AfterRejection | Out-Host
             return
         }
 

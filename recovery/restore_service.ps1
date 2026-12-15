@@ -1,7 +1,8 @@
 
 param(
     [Parameter(Mandatory=$true)]
-    [long]$ApprovalId
+    [long]$ApprovalId,
+    [switch]$AfterRejection
 )
 
 $ErrorActionPreference = "Stop"
@@ -10,10 +11,24 @@ if ($ApprovalId -le 0) {
     throw "Invalid approval ID"
 }
 
-# 1. Verify recovery status
+# 1. Verify the deployed payment guard matches the reviewed source.
+$source = Get-Content (Join-Path $PSScriptRoot '../database/security/13-payment_metadata.sql') -Raw
+$match = [regex]::Match($source, '(?s)AS \$\$(.*?)\$\$;')
+if (-not $match.Success -or $match.Groups[1].Value -notmatch 'Account quarantined: unresolved financial incident') {
+    throw "Account quarantine source missing"
+}
+$body = $match.Groups[1].Value.Replace("`r`n", "`n")
+$sha = [System.Security.Cryptography.SHA256]::Create()
+try {
+    $guardHash = [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($body))).Replace('-', '').ToLowerInvariant()
+} finally { $sha.Dispose() }
+$rejectionMode = if ($AfterRejection) { 'true' } else { 'false' }
+
+# 2. Verify recovery or an independently rejected and parked incident.
 
 $sql = @'
-SELECT CASE WHEN EXISTS (
+SELECT CASE WHEN (
+(NOT :'after_rejection'::boolean AND EXISTS (
 
     SELECT 1
     FROM nexus_security.recovery_approvals a
@@ -69,10 +84,26 @@ SELECT CASE WHEN EXISTS (
 
 )
 
+ )
+ OR (:'after_rejection'::boolean AND EXISTS (
+    SELECT 1 FROM nexus_security.parked_rejections
+    WHERE approval_id = :'approval_id'::bigint
+ ))
+)
+AND EXISTS (
+    SELECT 1 FROM pg_catalog.pg_proc p
+    WHERE p.oid = 'nexus_payment.execute_transfer(text,text,numeric,text)'::regprocedure
+      AND p.prosecdef
+      AND p.proowner = 'nexus_payment_owner'::regrole
+      AND p.proconfig @> ARRAY['search_path=pg_catalog, pg_temp']
+      AND encode(sha256(convert_to(replace(p.prosrc, E'\r\n', E'\n'), 'UTF8')), 'hex') = :'guard_hash'
+)
 AND NOT EXISTS (
     SELECT 1
-    FROM public.transactions
-    WHERE status = 'PROCESSING'
+    FROM public.transactions t
+    WHERE t.status IN ('PROCESSING', 'UNCERTAIN')
+      AND NOT EXISTS (SELECT 1 FROM nexus_security.parked_rejections p
+                      WHERE p.transaction_id = t.transaction_id)
 )
 
 THEN 'READY'
@@ -84,6 +115,8 @@ $result = $sql | docker exec -i nexus-final-postgres psql `
     -X -qAt `
     -v ON_ERROR_STOP=1 `
     -v "approval_id=$ApprovalId" `
+    -v "after_rejection=$rejectionMode" `
+    -v "guard_hash=$guardHash" `
     -U nexus_admin `
     -d nexus_final_live
 
@@ -155,8 +188,11 @@ if (-not $healthy) {
 
 # 5. Return restoration result
 
-Write-Host "SERVICE RESTORED SUCCESSFULLY" `
-    -ForegroundColor Green
+if ($AfterRejection) {
+    Write-Host "SERVICE RESTORED IN ACCOUNT-QUARANTINE MODE" -ForegroundColor Green
+} else {
+    Write-Host "SERVICE RESTORED SUCCESSFULLY" -ForegroundColor Green
+}
 
 [PSCustomObject]@{
     ApprovalId = $ApprovalId

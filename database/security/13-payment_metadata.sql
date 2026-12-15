@@ -3,6 +3,11 @@ BEGIN;
 GRANT UPDATE (payment_service_status, ledger_service_status)
 ON public.transactions
 TO nexus_payment_owner;
+-- The NOLOGIN payment function owner may inspect only incident routing metadata.
+GRANT SELECT (sender_id, receiver_id, status)
+ON public.transactions
+TO nexus_payment_owner;
+
 CREATE OR REPLACE FUNCTION
 nexus_payment.execute_transfer(
     p_sender TEXT,
@@ -78,6 +83,22 @@ BEGIN
     IF NOT FOUND THEN
         RAISE EXCEPTION 'Transaction already exists'
             USING ERRCODE = 'PZ001';
+    END IF;
+
+    -- Quarantine accounts involved in unresolved financial incidents.
+    -- Both account rows are already locked in a deterministic order.
+    -- Exclude only the new row inserted by this invocation. Duplicate IDs
+    -- have already been rejected above. An exception rolls back this insert.
+    IF EXISTS (
+        SELECT 1
+        FROM public.transactions AS t
+        WHERE t.transaction_id <> p_tx_id
+          AND t.status IN ('PROCESSING', 'UNCERTAIN')
+          AND (t.sender_id IN (p_sender, p_receiver)
+               OR t.receiver_id IN (p_sender, p_receiver))
+    ) THEN
+        RAISE EXCEPTION 'Account quarantined: unresolved financial incident'
+            USING ERRCODE = '22023';
     END IF;
 
     -- Debit sender
