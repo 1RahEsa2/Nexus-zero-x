@@ -277,7 +277,7 @@ OWNER TO nexus_approval_owner;
 
 REVOKE ALL ON FUNCTION
 nexus_security.register_slack_approval(BIGINT)
-FROM PUBLIC, nexus_agent, final_agent,
+FROM PUBLIC, nexus_agent,
      nexus_approver, nexus_recovery;
 
 REVOKE ALL ON FUNCTION
@@ -286,9 +286,31 @@ nexus_security.record_slack_decision(
     TEXT, TEXT, TEXT, TEXT,
     TEXT, TEXT, TIMESTAMPTZ, TEXT
 )
-FROM PUBLIC, nexus_agent, final_agent,
+FROM PUBLIC, nexus_agent,
      nexus_approver, nexus_recovery;
 
+
+
+DO $revoke_final_agent$
+BEGIN
+    IF EXISTS (
+        SELECT 1 FROM pg_roles
+        WHERE rolname = 'final_agent'
+    ) THEN
+        REVOKE ALL ON FUNCTION
+        nexus_security.register_slack_approval(BIGINT)
+        FROM final_agent;
+
+        REVOKE ALL ON FUNCTION
+        nexus_security.record_slack_decision(
+            UUID, BIGINT, BIGINT,
+            TEXT, TEXT, TEXT, TEXT,
+            TEXT, TEXT, TIMESTAMPTZ, TEXT
+        )
+        FROM final_agent;
+    END IF;
+END;
+$revoke_final_agent$;
 
 -- 5. Grant only restricted bridge access.
 
