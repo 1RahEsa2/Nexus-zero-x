@@ -1,70 +1,94 @@
 # NEXUS ZERO X
 
-مشروع IEEE RoboCraft Finance لفحص التحويلات واسترداد حالة المعاملة بعد تحقق الدفتر وموافقة بشرية.
-## التشغيل على Windows
+**Autonomous Financial Self-Healing & Transaction Recovery System**  
+IEEE RoboCraft — Finance Track
 
-تحتاجون Docker Desktop مع Linux containers وPowerShell. تُبنى خدمات Python 3.13 بقائمتي uv.lock وrequirements-services.txt. حفظت المكونات في src/nexus_zero_x، والبيانات في data، والأدوار في database/security، ومسار الاسترداد في recovery، وأدوات العرض في scripts.
+NEXUS ZERO X investigates inconsistent financial transactions and requests a safe correction when the actual evidence supports it. It combines a goal-driven LangGraph agent with independently verified cybersecurity controls, financial reconciliation, and human approval. It is an MVP for synthetic financial transactions, not a production banking system.
 
-على جهاز جديد، بعد التحقق من خلو اسم nexus-final والمنافذ 18100 إلى 18102، نفذوا داخل هذا المجلد:
+## 1. How the system works
 
-~~~powershell
-./scripts/init-env.ps1
-docker compose -p nexus-final config -q
-docker compose -p nexus-final build payment-service agent
-docker compose -p nexus-final up -d postgres sandbox-db payment-service ledger-service secure-recovery-service
-python tests/api_checks.py
-./scripts/demo.ps1
-./scripts/dashboard.ps1
-~~~
+1. The Payment API processes a transfer and records its receipt and ledger postings.
+2. The recovery orchestrator detects an active synthetic incident, or an operator supplies a transaction ID and a natural-language goal.
+3. The agent builds and adapts a task plan, investigates PostgreSQL evidence, and can consult Sentry and Slack/n8n. It may submit a restricted recovery request, but cannot approve or execute recovery.
+4. The recovery pipeline isolates the Payment Service, creates a SHA-256-verified backup and sandbox clone, validates financial evidence, and registers trusted evidence.
+5. An authorized human independently approves or rejects the request through Slack/n8n.
+6. Only a valid, unused approval permits the restricted recovery worker to execute the supported correction. Post-recovery verification precedes service restoration.
 
-ملف .env الحالي محلي وسري. عند مشاركة المشروع استبعدوا .env وruntime. للتحقق من جلسة قائمة، استخدموا docker compose -p nexus-final ps -a قبل بدء حالة جديدة. لا تعيدوا تشغيل الدفع أثناء انتظار الموافقة.
+| Supported action | Meaning |
+|---|---|
+| `MARK_COMPLETED` | Restore the final transaction status when payment and both matching ledger entries are already present. |
+| `RESTORE_MISSING_LEDGER` | Restore a verified missing ledger entry without repeating payment or changing already-correct account balances. |
 
-يحوّل العرض 1.25 بين حسابين اصطناعيين، ثم يحاكي فقدان الحالة النهائية بعد تسجيل القيدين. تتطلب الموافقة مراجعة nexus_security.pending_approval_requests بدور nexus_human_approver. بعد الموافقة عبر authenticated_approval يمكن تشغيل recovery/execute_recovery.ps1 -ApprovalId برقم الطلب الفعلي. تعرض scripts/dashboard.ps1 النتائج عند الطلب في dashboard.html.
+Conflicting evidence, unauthorized approval, duplicate recovery, unsupported actions, and unsafe execution must be blocked. Automatic detection is invocation-driven, not a continuously running monitoring daemon. The autonomous workflow has a default maximum of **12 logical LLM iterations** (including planning and replanning); it can finish earlier. Financial access by the agent is read-only; its recovery-request API is a separate restricted capability.
 
-يدعم scripts/notify.py إنشاء حمولة محلية. يتطلب الإرسال الصريح --send وN8N_WEBHOOK_URL وNEXUS_WEBHOOK_TOKEN. إعداد n8n هو POST nexus-failure مع X-Nexus-Token. أقترح Slack للإشعار وGoogle Sheets لتسجيل الحوادث. يشترط [دليل RoboCraft](https://robocraft.ras-ju.com/en/guide) استدعاء أداتين خارجيتين فعليًا، ولا يؤكد احتساب OpenRouter بحد ذاته.
+## 2. Prerequisites
 
+- Windows with PowerShell, Git, and Docker Desktop running Linux containers; Docker Compose v2.
+- Python 3.13 for host-side scripts and tests. Application dependencies are installed inside Docker images using the repository's dependency manifests and lock file.
+- Internet access and an OpenRouter account with access to a tool-capable model.
+- A Sentry project and an appropriately scoped read-only integration token for operational evidence.
+- A running local n8n instance on port 5678 with the team's approval workflows and a connected Slack workspace. An independent authorized human must be available for the recovery demonstration.
+- Free localhost ports 18100–18102 and no conflicting `nexus-final` containers. Use a dedicated synthetic demonstration environment, not an existing banking database.
 
-## Observability and External API Integration — Sentry
+All commands below run from the repository root. If using a fresh checkout, select the submitted branch (`nexus-005R`, unless the team supplies a different final branch). Do not copy someone else's `.env`, reuse existing production credentials, or reset existing database volumes.
 
-NEXUS ZERO X integrates Sentry for centralized error monitoring, performance tracing, and operational evidence retrieval by the autonomous AI recovery agent.
+## 3. Configure the local environment
 
-### Architecture
+### 3.1 Generate application secrets
 
-- Payment Service: monitors payment processing and database operations.
-- Ledger Service: monitors ledger inspection and database operations.
-- Secure Recovery Service: monitors recovery API operations.
-- LangGraph Agent: monitors investigation execution and unexpected failures.
-- Sentry REST API: provides read-only operational evidence through the `inspect_service_errors` Agent tool.
+For a **new installation only**, run:
 
-Operational evidence from Sentry supplements financial evidence. Recovery execution remains protected by independent sandbox validation, trusted evidence, authenticated human approval, and restricted database permissions.
-
-### Prerequisites
-
-- Docker Desktop with Docker Compose
-- Python 3.13
-- A Sentry organization and project
-- A Sentry project DSN
-- A Sentry internal integration token with `event:read` permission
-- Existing NEXUS ZERO X database and Agent credentials
-
-### 1. Configure Sentry
-
-Create a Python project in Sentry and obtain its DSN.
-
-Create an internal integration under Organization Settings → Custom Integrations. Grant read-only Issues & Events permission.
-
-Add the following variables to the local `.env` file:
-
-```dotenv
-SENTRY_DSN=your_project_dsn
-SENTRY_AUTH_TOKEN=your_read_only_token
+```powershell
+if (-not (Test-Path .env)) { .\scripts\init-env.ps1 }
 ```
 
-Never commit credentials to version control.
+The script generates independent random values for `FINAL_ADMIN`, `FINAL_SANDBOX`, `FINAL_PAYMENT`, `FINAL_OBSERVER`, `FINAL_AGENT`, `FINAL_WORKER`, `FINAL_LEDGER_KEY`, and `FINAL_RECOVERY_KEY`. It deliberately refuses to overwrite an existing `.env`.
 
-### 2. Configure application defaults
+The current initializer does not generate every integration secret. Add missing local secrets with the following block. It preserves existing non-empty values, stops on an existing empty value so it can be corrected locally, and never prints secret values:
 
-Update `src/nexus_zero_x/core/config.toml`:
+```powershell
+$existing = Get-Content .env
+foreach ($name in @('FINAL_RECOVERY_REQUEST_KEY','NEXUS_SLACK_BRIDGE_PASSWORD','N8N_APPROVAL_TOKEN','N8N_AGENT_READ_TOKEN')) {
+    $line = @($existing | Where-Object { $_ -match "^$name=" })
+    if ($line.Count -gt 1) { throw "Duplicate variable: $name" }
+    if ($line.Count -eq 1) {
+        if ($line[0] -eq "$name=") { throw "Fill empty $name locally with a new independent 64-character hex secret" }
+        continue
+    }
+    $bytes = New-Object byte[] 32
+    $rng = [Security.Cryptography.RandomNumberGenerator]::Create()
+    try { $rng.GetBytes($bytes) } finally { $rng.Dispose() }
+    $value = [BitConverter]::ToString($bytes).Replace('-','').ToLowerInvariant()
+    Add-Content -Path .env -Value "$name=$value" -Encoding ascii
+}
+```
+
+The eight original variables and `FINAL_RECOVERY_REQUEST_KEY` are required by the application/Compose. The remaining three generated variables are required for the full Slack approval workflow. `FINAL_RECOVERY_REQUEST_KEY` authorizes submitting a request, not executing recovery. The Slack bridge password must also be installed in its database role (Section 4.2). Use a password manager if generating a replacement value. Do not change existing database passwords just by editing `.env`; an initialized database requires a coordinated credential rotation.
+
+### 3.2 OpenRouter — LLM access
+
+Create an API key in the [OpenRouter dashboard](https://openrouter.ai/keys), and choose a model from the [model catalog](https://openrouter.ai/models) that supports tool calling and the structured responses required by the planner. Ensure your account has access and sufficient usage allowance. See [OpenRouter documentation](https://openrouter.ai/docs).
+
+Edit `.env` locally and add the following keys (replace placeholders; keep a single entry per key):
+
+```dotenv
+OPENROUTER_API_KEY=<your-own-api-key>
+OPENROUTER_MODEL=<provider/model-id>
+OPENROUTER_BASE_URL=https://openrouter.ai/api/v1
+```
+
+Do not assume that every model will produce valid tool calls or plans. Use a model validated by the team where available; the exact model ID used in the latest live tests was not supplied for this README. Do not put secrets in `config.toml` or on the command line.
+
+### 3.3 Sentry — external API #1
+
+Create an organization/project in [Sentry](https://sentry.io/). Copy the project DSN from the project's client keys/settings. Under organization settings, create an internal integration with read-only Issues & Events (`event:read`) permission appropriate to the project. Store its authentication token locally. See [Sentry documentation](https://docs.sentry.io/).
+
+```dotenv
+SENTRY_DSN=<your-project-dsn>
+SENTRY_AUTH_TOKEN=<your-read-only-integration-token>
+```
+
+Set your own organization and project slugs and the appropriate regional API origin in `src/nexus_zero_x/core/config.toml`:
 
 ```toml
 [observability]
@@ -76,195 +100,242 @@ organization = "your-organization-slug"
 project = "your-project-slug"
 ```
 
-Use the regional API hostname appropriate for your Sentry organization.
+For an EU-hosted project, use the applicable regional endpoint (the team's source uses `https://de.sentry.io`). The DSN enables application reporting; the read-only token is supplied to the agent. Use synthetic identifiers and do not send financial records, credentials, request bodies or AI prompts to monitoring. Full trace sampling is intended for controlled development only. Sentry results are supplementary evidence; an empty issue list is not proof of a successful payment.
 
-The centralized configuration module loads TOML defaults and supports runtime environment overrides.
+### 3.4 Slack/n8n — external API #2 and independent human approval
 
-The DSN is passed to monitored application services. The Sentry authentication token is passed only to the Agent.
+The application expects the team's existing approval workflows on a **local n8n instance** reachable inside Docker at `http://host.docker.internal:5678`. n8n is not automatically provisioned by this Compose project. Set up n8n using its [official installation guide](https://docs.n8n.io/hosting/), connect a dedicated Slack workspace/channel with authorized credentials using [n8n's Slack integration documentation](https://docs.n8n.io/integrations/builtin/credentials/slack/), then import the team's sanitized workflow exports or use the team's configured demonstration instance. In n8n, activate/publish workflows and use production webhook paths, not temporary test paths. Store Slack credentials in n8n's credential store, never in Git.
 
-### 3. Build and start the application
+Create separate Header Auth credentials in n8n using the matching locally generated values from Section 3.1. The header names and paths are fixed by the current client code:
 
-From the project root, after completing the normal database and environment setup:
+| POST endpoint (production) | Header | Value in `.env` | Purpose |
+|---|---|---|---|
+| `/webhook/nexus-approval` | `X-Nexus-Approval-Token` | `N8N_APPROVAL_TOKEN` | Submit a verified approval request |
+| `/webhook/nexus-approval-status` | `X-Nexus-Approval-Token` | `N8N_APPROVAL_TOKEN` | Retrieve a decision by request UUID |
+| `/webhook/nexus-agent-approval` | `X-Nexus-Agent-Token` | `N8N_AGENT_READ_TOKEN` | Read-only status lookup by transaction ID |
 
-```powershell
-docker compose -p nexus-final build agent secure-recovery-service
-docker compose -p nexus-final up -d --no-build
-docker compose -p nexus-final ps
-```
+The first two endpoints are for the restricted bridge. The third endpoint must never grant execution authority. The read token must contain exactly 64 hexadecimal characters. `NEXUS_SLACK_BRIDGE_PASSWORD` is a local PostgreSQL password, not a Slack or n8n API token.
 
-### 4. Verify application health
+**Workflow contract.** The submission endpoint receives the trusted request UUID, approval ID, evidence ID, transaction ID, proposed action, validation status, and request/expiry timestamps. Store this correlation persistently and send the approval request to the authorized Slack channel. The status endpoint accepts `request_id` and must return `PENDING` while awaiting a response (including the unknown UUID used by the bridge connectivity check). For a final decision return `APPROVED` or `REJECTED`, the original five correlation fields (`request_id`, `approval_id`, `transaction_id`, `evidence_id`, `proposed_action`), `source: "slack"`, `approver_id`, `channel_id`, `message_id`, and an ISO-8601 `responded_at` with timezone. Numeric IDs must retain their types. Verify the actual Slack decision and its identity; do not let a webhook caller invent or approve a decision. Preserve expiry, conflict and invalid-decision handling. The agent status endpoint accepts `transaction_id` and returns the matching ID with a status such as `NO_DECISION`, `PENDING`, `APPROVED`, `REJECTED` or `EXPIRED`; approved/rejected responses must identify `source: "slack"` and `execution_authorized: false`.
 
-```powershell
-Invoke-RestMethod http://127.0.0.1:18100/health
-Invoke-RestMethod http://127.0.0.1:18101/health
-Invoke-RestMethod http://127.0.0.1:18102/health
-```
+**Important deployment dependency:** `database/security/23-slack_approval_functions.sql` currently validates the team's configured Slack user and channel IDs. For a different workspace, the authorized project administrator must replace those identity constants with the intended independent approver and channel **before initializing a new database**, and configure the n8n workflows consistently. Do not remove the identity checks or substitute fabricated responses. Use a controlled, trusted network for the local HTTP webhooks.
 
-### 5. Verify Sentry authentication
+The database permits up to 24 hours for the human response and caps approved execution authorization at five minutes from that response. A PowerShell polling timeout does not itself expire the Slack request.
 
-```powershell
-docker compose -p nexus-final run --rm --no-deps --entrypoint python agent -c "from nexus_zero_x.core.config import get_observability_settings; s=get_observability_settings(); print('DSN configured:', bool(s.sentry_dsn)); print('Token configured:', bool(s.sentry_auth_token))"
-```
+The n8n workflow JSON exports were not present in the source archive reviewed for this documentation. The endpoint contract above is verified from the application client, but an independent fresh installation of Slack approval requires the team to provide the workflow exports or access to its configured instance. Until then, full independent reproduction of this integration is not established. Do not replace the workflows with a mock when claiming live external integration success.
 
-Both values should be `True`.
+**Optional legacy notification:** `scripts/notify.py` uses `N8N_WEBHOOK_URL` and `NEXUS_WEBHOOK_TOKEN` for a separate notification webhook (POST `nexus-failure`, header `X-Nexus-Token`). It is not the approval bridge and is not required by the goal-driven recovery workflow. Configure it only if using that legacy notification feature.
 
-### 6. Verify the external Sentry REST API
+## 4. Build and start
+
+### 4.1 Fresh Docker environment
+
+After finishing `.env` and public configuration, run:
 
 ```powershell
-docker compose -p nexus-final run --rm --no-deps --entrypoint python agent -c "import asyncio; from nexus_zero_x.agent.sentry_client import fetch_service_errors; print(asyncio.run(fetch_service_errors('ledger')))"
+docker compose -p nexus-final --profile tools config --quiet
+docker compose -p nexus-final build payment-service agent
+docker compose -p nexus-final up -d --wait --wait-timeout 120
+docker compose -p nexus-final ps -a
 ```
 
-A `SUCCESS` response indicates that the external API request completed. An empty issue list means no matching issues were returned.
+The databases initialize with the SQL files under `database/`. The default databases are `nexus_final_live` and `nexus_final_sandbox`. The application services use localhost-only published ports; the agent and bridge run as temporary tool containers. If a command fails, stop and inspect its output before continuing. A partially initialized database must not be treated as a successful installation. Never use `down -v` to troubleshoot.
 
-`NOT_CONFIGURED` indicates a missing authentication token.
+### 4.2 Set the Slack bridge database password
 
-### 7. Run the end-to-end recovery demonstration
+The SQL initialization creates the restricted login `nexus_slack_bridge` but does not set its password from `.env`. On a newly initialized, authorized demonstration database, set it using PostgreSQL's interactive password command:
 
 ```powershell
-.\scripts\demo.ps1 -Scenario RESTORE_MISSING_LEDGER
+docker exec -it nexus-final-postgres psql -X -U nexus_admin -d nexus_final_live
 ```
 
-The Agent investigates the financial incident and can consult Sentry for additional operational evidence.
-
-When prompted, review the trusted evidence and use the authenticated human approval workflow.
-
-A successful demonstration ends with:
+At the `psql` prompt:
 
 ```text
-PipelinePassed : True
-FINAL DEMO VERIFIED: PASS
+\password nexus_slack_bridge
+\q
 ```
 
-The existing Agent iteration limit is five.
+When prompted, enter the exact local value of `NEXUS_SLACK_BRIDGE_PASSWORD` twice. Do not paste the value into a command, log, README, or chat. No additional database grants are required for this role. On an existing installation, check with the administrator before changing the password.
 
-### Security and Privacy
+### 4.3 Verify health, security, and integrations
 
-- Sentry access from the Agent is read-only.
-- Sentry cannot authorize or execute financial recovery.
-- Financial evidence remains authoritative.
-- Human approval is mandatory before recovery execution.
-- Sensitive headers, request bodies, credentials, financial records, and AI prompts must not be transmitted to Sentry.
-- Use synthetic or opaque correlation identifiers for incident tracking.
-- Missing Sentry credentials or temporary API failures must not bypass financial security controls.
-- Full trace sampling is intended for controlled development and demonstration environments.
+```powershell
+curl.exe --noproxy "*" --fail --silent --show-error http://127.0.0.1:18100/health
+curl.exe --noproxy "*" --fail --silent --show-error http://127.0.0.1:18100/db-health
+curl.exe --noproxy "*" --fail --silent --show-error http://127.0.0.1:18101/health
+curl.exe --noproxy "*" --fail --silent --show-error http://127.0.0.1:18102/health
+```
 
-### External APIs
+| Service | Port |
+|---|---:|
+| Payment API | 18100 |
+| Ledger API | 18101 |
+| Secure Recovery API | 18102 |
 
-NEXUS ZERO X uses Sentry REST API for operational incident investigation and Slack through n8n for incident notification, subject to completion and verification of the corresponding integrations.
+Check the LLM and both external APIs before creating a recovery incident:
 
-### Stop the application
+```powershell
+# LLM connectivity (does not create a transaction).
+docker compose -p nexus-final run --rm -T --no-deps --entrypoint python agent -c "import asyncio; from nexus_zero_x.agent.llm import get_llm; print(asyncio.run(get_llm().ainvoke('Reply with OK')).content)"
+
+# Sentry read-only API.
+docker compose -p nexus-final run --rm -T --no-deps --entrypoint python agent -c "import asyncio; from nexus_zero_x.agent.sentry_client import fetch_service_errors; print(asyncio.run(fetch_service_errors('ledger')))"
+
+# Restricted bridge: DB login and n8n status endpoint.
+docker compose -p nexus-final run --rm -T --no-deps slack-bridge --check
+
+# Agent's separate read-only approval endpoint.
+docker compose -p nexus-final run --rm -T --no-deps --entrypoint python agent -c "import asyncio; from nexus_zero_x.agent.slack_client import fetch_human_approval; print(asyncio.run(fetch_human_approval('NEXUS-NONEXISTENT-CHECK')))"
+```
+
+Expect a valid LLM response, Sentry `SUCCESS`, bridge `CONNECTED`, and a valid read-only approval status (normally `NO_DECISION` for an unknown transaction). `NOT_CONFIGURED`, `UNAVAILABLE`, or invalid responses are not a passed integration test. Bridge connectivity alone does not prove that a real Slack decision can be recorded. If PowerShell's HTTP client fails but curl succeeds, inspect local proxy/HTTP settings before running `demo.ps1`, which uses `Invoke-RestMethod`.
+
+Verify the configured autonomous iteration budget and prohibited approval privileges:
+
+```powershell
+docker compose -p nexus-final run --rm -T --no-deps --entrypoint python agent -c "from nexus_zero_x.core.config import AgentRuntimeSettings; s=AgentRuntimeSettings(); print(s.max_llm_iterations,s.recursion_limit)"
+docker exec nexus-final-postgres psql -X -U nexus_admin -d nexus_final_live -c "SELECT has_function_privilege('final_agent','nexus_security.register_slack_approval(bigint)','EXECUTE') AS can_register, has_function_privilege('final_agent','nexus_security.record_slack_decision(uuid,bigint,bigint,text,text,text,text,text,text,timestamptz,text)','EXECUTE') AS can_decide;"
+```
+
+Expected: `12 41` and `f | f` for the submitted configuration. Changes to public TOML or Python code require rebuilding the relevant image; `.env` changes require recreation of affected services or a new one-shot container.
+
+## 5. Run the AI agent
+
+### 5.1 Independent investigation (read-only)
+
+List available live transactions:
+
+```powershell
+docker exec nexus-final-postgres psql -X -U nexus_admin -d nexus_final_live -c "SELECT transaction_id,status FROM public.transactions ORDER BY created_at;"
+```
+
+Choose an actual ID from the results. A newly initialized database has no transactions; use a synthetic fixture below if needed. The agent does not read transaction CSVs directly.
+
+```powershell
+$tx = Read-Host 'Existing transaction ID'
+$goal = 'Investigate the transaction, verify the receipt and ledger evidence, and explain whether recovery is necessary.'
+docker compose -p nexus-final run --rm -T --no-deps --entrypoint python agent -m nexus_zero_x.agent --transaction-id $tx --goal $goal --investigate-only
+```
+
+`--investigate-only` prevents recovery requests regardless of model output. The output contains the initial runtime plan, adaptations, actual tool calls/results, iteration count, and findings. An unknown ID should be reported as not found; never invent transaction evidence.
+
+### 5.2 Judge demonstration — autonomous recovery
+
+Run only on an authorized synthetic environment with verified LLM, Sentry, and Slack connectivity, and no active incident. Check the live state before creating a fixture:
+
+```powershell
+docker exec nexus-final-postgres psql -X -U nexus_admin -d nexus_final_live -c "SELECT transaction_id,status FROM public.transactions WHERE status='PROCESSING';"
+```
+
+Expected: zero rows. Choose **one** scenario:
+
+```powershell
+.\scripts\demo.ps1 -Scenario RESTORE_MISSING_LEDGER -PrepareOnly
+# Alternatively, on a clean/resolved environment:
+# .\scripts\demo.ps1 -Scenario MARK_COMPLETED -PrepareOnly
+```
+
+The fixture performs a 25.00 synthetic transfer (sender starts at 100.00, receiver at 0.00), then simulates the selected incident. Record the printed transaction ID. It does not start the agent or execute recovery in `PrepareOnly` mode.
+
+Start the goal-driven orchestrator without specifying a transaction ID or a recovery action:
+
+```powershell
+$goal = 'Investigate the financial incident, verify the actual evidence, and request an appropriate safe recovery only if necessary. Never repeat payment.'
+.\recovery\run_recovery_pipeline.ps1 -Goal $goal -NonBlocking
+```
+
+This automatically detects the single synthetic incident and invokes the agent. If it requests recovery, the cybersecurity pipeline prepares trusted evidence and the independent approval request. A pending response means no recovery has executed; the Payment Service remains isolated. Keep the transaction ID and review the Slack request, evidence and proposed action. An authorized human other than the agent must make the decision. If approved, promptly resume **the same transaction**:
+
+```powershell
+$tx = Read-Host 'Transaction ID printed during preparation'
+.\recovery\run_recovery_pipeline.ps1 -TransactionId $tx -Goal $goal -WaitSeconds 600
+```
+
+Successful execution must report `PipelinePassed : True`; check the database and Payment API health. Do not claim a pending request or an agent recommendation is a completed recovery. If authorization expires, stop and use the established fresh-evidence/approval process; never extend an old approval manually. If the human rejects, the request becomes `REJECTED` and execution is blocked; the unresolved incident can keep the service isolated. Do not run rejection first on the environment intended for the positive demonstration.
+
+For a shorter one-command demonstration with the team's fixture and post-run checks:
+
+```powershell
+.\scripts\demo.ps1 -Scenario RESTORE_MISSING_LEDGER -WaitSeconds 600
+```
+
+An authorized human must still respond independently. `FINAL DEMO VERIFIED: PASS` is the demo script's additional confirmation. Use `MARK_COMPLETED` as the alternative on a separate resolved/clean run. The orchestrator intentionally supports one active `PROCESSING` incident at a time.
+
+### 5.3 Verify and view results
+
+```powershell
+docker exec nexus-final-postgres psql -X -U nexus_admin -d nexus_final_live -c "SELECT transaction_id,status,payment_service_status,ledger_service_status,recovery_required FROM public.transactions ORDER BY created_at;"
+docker exec nexus-final-postgres psql -X -U nexus_admin -d nexus_final_live -c "SELECT request_id,transaction_id,proposed_action,status FROM nexus_security.recovery_requests ORDER BY request_id;"
+.\scripts\dashboard.ps1
+```
+
+The dashboard generates an on-demand HTML report. A successful recovery also requires matching receipt and ledger evidence, a used approved authorization, an applied recovery record, unchanged expected balances and restored service health. See [TESTING.md](TESTING.md) for the verified results and limitations.
+
+## 6. PaySim data
+
+| File | Purpose |
+|---|---|
+| `data/raw/transactions_subset.csv` | 500 original PaySim simulation records |
+| `data/processed/paysim_augmented.csv` | Same 500 records with generated service, failure, tracing, idempotency and recovery metadata |
+| `scripts/augment_paysim.py` | Metadata generation |
+| `scripts/verify_dataset.py` | Offline integrity/provenance checks |
+| `scripts/load_paysim.py` | Load historical records into an authorized sandbox clone |
+
+```powershell
+python .\scripts\verify_dataset.py
+```
+
+Expected: 500 raw and augmented rows, 500 original rows, zero newly generated rows in the CSV, `csv_integrity: PASS`. The scenario distribution is 407 COMPLETED, 47 LEDGER_PENDING, 19 UNCERTAIN and 27 PAYMENT_FAILED. The script does not verify database availability.
+
+The historical dataset has been imported into an isolated sandbox and investigated by a restricted agent. The live recovery demonstrations use separate synthetic transfers created through the actual Payment API. Historical statuses and balances are not proof of operational payment receipts or ledger postings. Do not bulk-load the dataset into the live demo database: its pending cases would interfere with the single-incident recovery gate. Full end-to-end recovery using a PaySim-derived transaction is a remaining integration task, not a verified feature.
+
+For an optional historical dataset import, use a separate authorized sandbox clone and the existing loader (not live PostgreSQL):
+
+```powershell
+$clone = .\recovery\clone_sandbox.ps1
+if ($clone.IntegrityPassed -ne $true) { throw 'Sandbox integrity failed' }
+$env:LOADER_DB_NAME = $clone.CloneDb
+docker compose -p nexus-final --profile tools run --rm -T --no-deps data_loader
+```
+
+The loader writes historical metadata and may initialize placeholder account balances; it does not create trusted payment or ledger evidence. Keep this separate from operational recovery fixtures. A sandbox agent requires an explicitly provisioned read-only sandbox connection; the default `agent` service targets the live database.
+
+## 7. Testing, repository layout and shutdown
+
+```powershell
+$project = (Get-Location).Path
+docker compose -p nexus-final run --rm -T --no-deps --entrypoint python -v "${project}\tests:/tests:ro" agent -m unittest discover -s /tests -p 'test_goal_*.py' -v
+```
+
+The submitted configuration passed 30 tests with a maximum of 12 LLM iterations. See [TESTING.md](TESTING.md) for the distinction between mocks and live tests. The optional `python tests/api_checks.py` creates a small synthetic test transfer and must be run only on an authorized disposable test environment with no active incident.
+
+```text
+src/nexus_zero_x/agent/       Goal planning, reasoning, tools and output
+src/nexus_zero_x/core/        Centralized settings and observability
+src/nexus_zero_x/services/    Payment, Ledger and Recovery services
+database/                    Schema, roles, evidence and authorization SQL
+recovery/                    Sandbox, approval, execution and restoration
+scripts/                     Setup, dataset checks, demo and dashboard
+data/                        Raw and augmented PaySim data
+tests/                       API and agent regression tests
+```
+
+When finished, stop services without deleting volumes:
 
 ```powershell
 docker compose -p nexus-final stop
 ```
 
-Do not remove database volumes unless intentionally resetting the development environment.
+Never restart an isolated Payment Service to bypass a pending/rejected incident. Do not run `docker compose down -v`, volume pruning, or destructive database resets. If switching between authorized demonstration volumes, retain the same Compose configuration and verify which volumes are mounted before running the pipeline. Preserve original records and backups.
 
-### Future Observability Improvements
+## 8. Security and known limitations
 
-The current MVP focuses on centralized application error monitoring and read-only operational evidence retrieval through the Sentry REST API.
+- The agent does not write financial state or approve/execute recovery; a restricted API allows request registration only. Recovery is independently validated and human-authorized.
+- The current MVP supports synthetic transactions and a single active processing incident. A rejected/unresolved incident requires authorized manual resolution; automated restoration after rejection is not implemented.
+- Approval polling and expiry are separate. The 24-hour no-response path was tested with a mocked `EXPIRED` response, not a real 24-hour wait. The short execution-authorization expiry was observed in live testing.
+- Sentry transaction-level correlation is not verified; operational evidence never substitutes for financial evidence.
+- The final fresh environment passed database initialization, health and restricted-permission checks; both successful recovery scenarios were demonstrated previously, not yet re-run from scratch in that fresh environment.
+- Keep `.env`, `.env.*` secrets, `runtime/`, backups, credentials, and private integration exports out of version control. Use `.env.example` only as a non-secret template; it omits the recovery-request key in the reviewed archive, which is addressed in Section 3.1.
 
-Future enhancements include:
-
-- Transaction-level correlation between financial records and operational incidents.
-- Distributed tracing across Payment, Ledger, Recovery, and AI Agent components.
-- Incident-specific context and recovery stage tracking.
-- Advanced PostgreSQL connection and query monitoring.
-- Recovery pipeline and PowerShell orchestration monitoring.
-- Automated incident grouping and failure-pattern analysis.
-- Environment-specific performance sampling policies.
-
-These enhancements will extend observability without compromising the existing financial validation, restricted permissions, sandbox isolation, or human approval mechanisms.
-
-## External API Integration — Sentry
-
-NEXUS ZERO X integrates Sentry for centralized application error monitoring and operational evidence retrieval by the autonomous LangGraph recovery agent.
-
-### Features
-
-- Shared observability configuration.
-- Payment, Ledger, Recovery and Agent error reporting.
-- Read-only Sentry REST API integration.
-- Autonomous operational investigation through `inspect_service_errors`.
-- Graceful handling of missing Sentry configuration.
-- Operational evidence included in the Agent's investigation summary.
-
-### Configuration
-
-1. Create a Sentry project and obtain its DSN.
-2. Create an authentication token with `event:read` permission.
-3. Add the credentials to `.env`:
-
-```dotenv
-SENTRY_DSN=your_project_dsn
-SENTRY_AUTH_TOKEN=your_read_only_token
-```
-
-4. Configure `src/nexus_zero_x/core/config.toml`:
-
-```toml
-[observability]
-environment = "development"
-release = "nexus-zero-x@0.1.0"
-traces_sample_rate = 1.0
-api_base_url = "https://de.sentry.io"
-organization = "your-organization-slug"
-project = "your-project-slug"
-```
-
-Use the API domain corresponding to your organization's region.
-
-The DSN is provided to monitored services. The authentication token is provided only to the Agent.
-
-### Build and Run
-
-After completing the project's database initialization:
-
-```powershell
-docker compose -p nexus-final build agent secure-recovery-service
-docker compose -p nexus-final up -d --no-build
-```
-
-### Verify External API Connectivity
-
-```powershell
-docker compose -p nexus-final run --rm --no-deps --entrypoint python agent -c "import asyncio; from nexus_zero_x.agent.sentry_client import fetch_service_errors; print(asyncio.run(fetch_service_errors('ledger')))"
-```
-
-A `SUCCESS` response confirms successful communication with Sentry.
-
-### End-to-End Demonstration
-
-```powershell
-.\scripts\demo.ps1 -Scenario RESTORE_MISSING_LEDGER -WaitSeconds 1800
-```
-
-The Agent retrieves financial and operational evidence, requests the appropriate recovery action, and proceeds through sandbox validation and authenticated human approval.
-
-Review the approval evidence and approve using the existing human approval procedure.
-
-The successful regression test demonstrated autonomous Sentry tool invocation and complete secure recovery within four LLM iterations, under the existing five-iteration limit.
-
-### Security
-
-- Sentry access is read-only.
-- Operational evidence does not authorize financial recovery.
-- Transaction-level correlation is not verified in the current MVP.
-- Sandbox validation and authenticated human approval remain mandatory.
-- Credentials must not be committed to Git.
-- Use synthetic financial data during demonstrations.
-- Full performance trace sampling is intended for development.
-
-### Future Improvements
-
-- Transaction-level incident correlation.
-- Distributed performance tracing.
-- Advanced database monitoring.
-- Recovery stage tracking.
-- Historical failure-pattern analysis.
-- Expanded automatic exception and external API outage testing.
-
-
-[التصميم](ARCHITECTURE.md) · [نتائج الاختبار](TESTING.md) · [المهام](TASKS.md)
-
-
+See [Architecture](ARCHITECTURE.md), [Testing](TESTING.md), and [Autonomy upgrade](AUTONOMY_UPGRADE.md). Older project reports may describe earlier configurations; this README and TESTING.md describe the final verified submission state as of December 15, 2026.
