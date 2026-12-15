@@ -20,6 +20,7 @@ $projectRoot = Split-Path $PSScriptRoot -Parent
 # Serialize supported orchestrator invocations on this Windows host.
 $mutex = [System.Threading.Mutex]::new($false, 'Local\NexusZeroXRecoveryPipeline')
 $lockHeld = $false
+$stage = "ORCHESTRATOR_GATE"
 Push-Location $projectRoot
 
 try {
@@ -59,6 +60,7 @@ SELECT CASE WHEN EXISTS (
         }
     }
 
+    $stage = "STATE_READ"
     # Read the actual recovery state from PostgreSQL.
 
     function Get-RecoveryState {
@@ -186,6 +188,7 @@ WHERE t.transaction_id = :'tx_id';
         Write-Host "RECOVERY REQUEST MARKED REJECTED"
     }
 
+    $stage = "INCIDENT_DISCOVERY"
     # 1. Detect a synthetic incident automatically.
 
     if (-not $TransactionId) {
@@ -242,6 +245,7 @@ ORDER BY transaction_id;
 
     Write-Host "Transaction: $TransactionId"
 
+    $stage = "STATE_READ"
     $state = Get-RecoveryState -Id $TransactionId
 
     if ($state.request_status -eq "REJECTED" -and
@@ -276,6 +280,7 @@ ORDER BY transaction_id;
 
     if (-not $state.request_id) {
 
+        $stage = "AI_INVESTIGATION"
         Write-Host "[2] Starting autonomous AI investigation..."
 
         $goalArgs = @()
@@ -341,6 +346,7 @@ ORDER BY transaction_id;
 
         }
 
+        $stage = "SECURE_PREPARATION"
         Write-Host "[3] Preparing secure recovery..."
 
         $prepared = & "$PSScriptRoot\prepare_recovery.ps1" `
@@ -368,6 +374,7 @@ ORDER BY transaction_id;
     $approvalId = [long]$state.approval_id
 
 
+    $stage = "HUMAN_APPROVAL"
     # 4. Wait for an independent human decision.
     
     # 4. Asynchronous Slack human approval.
@@ -504,6 +511,7 @@ ORDER BY transaction_id;
     }
 
 
+    $stage = "SECURE_EXECUTION_OR_FINALIZATION"
     # 5. Execute only after verified human approval.
 
     Write-Host "[5] Executing secure recovery..."
@@ -534,6 +542,24 @@ ORDER BY transaction_id;
 
     $executed | Format-List | Out-Host
 
+}
+catch {
+    # Preserve the authoritative database state; never retry a write blindly.
+    Write-Warning "RECOVERY PAUSED: $stage. Inspect persisted state before retrying."
+    try {
+        $runtime = Join-Path $projectRoot 'runtime'
+        [void][System.IO.Directory]::CreateDirectory($runtime)
+        $entry = [ordered]@{
+            timestamp_utc = [DateTime]::UtcNow.ToString('o')
+            transaction_id = $TransactionId
+            stage = $stage
+            outcome = 'PAUSED_REQUIRES_REVIEW'
+        } | ConvertTo-Json -Compress
+        Add-Content -LiteralPath (Join-Path $runtime 'recovery-errors.jsonl') -Value $entry -Encoding UTF8 -ErrorAction Stop
+    } catch {
+        Write-Warning "Local recovery error journal unavailable. Review console and database."
+    }
+    throw
 }
 finally {
     if ($lockHeld) { $mutex.ReleaseMutex() }

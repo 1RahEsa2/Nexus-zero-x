@@ -23,7 +23,12 @@ ORDER BY CASE WHEN r.status='WAITING_FOR_APPROVAL' THEN 0 ELSE 1 END, t.created_
     foreach ($id in $ids) {
         if ($id -notmatch '^[A-Za-z0-9][A-Za-z0-9_.:-]{0,99}$') { throw 'Invalid queued identity' }
         Write-Host "PROCESSING QUEUED INCIDENT: $id"
-        & "$PSScriptRoot\run_recovery_pipeline.ps1" -TransactionId $id -Goal $Goal -WaitSeconds $WaitSeconds -QueueMode
+        try {
+            & "$PSScriptRoot\run_recovery_pipeline.ps1" -TransactionId $id -Goal $Goal -WaitSeconds $WaitSeconds -QueueMode
+        } catch {
+            Write-Warning "QUEUE PAUSED AT: $id. Verify committed state and service health before resuming."
+            throw
+        }
         $sql = @'
 SELECT CASE WHEN EXISTS (SELECT 1 FROM nexus_security.parked_rejections WHERE transaction_id=:'tx') THEN 'REJECTED'
 WHEN EXISTS (SELECT 1 FROM public.transactions t JOIN nexus_security.recovery_requests r ON r.transaction_id=t.transaction_id WHERE t.transaction_id=:'tx' AND t.status='COMPLETED' AND r.status='COMPLETED') THEN 'COMPLETED'
