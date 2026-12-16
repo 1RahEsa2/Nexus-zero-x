@@ -1,9 +1,15 @@
 # NEXUS ZERO X
 
 **Autonomous Financial Self-Healing & Transaction Recovery System**  
-IEEE RoboCraft — Finance Track
+IEEE RoboCraft 2.0.0 — Finance & Microfinance Track
 
 NEXUS ZERO X investigates inconsistent financial transactions and requests a safe correction when the actual evidence supports it. It combines a goal-driven LangGraph agent with independently verified cybersecurity controls, financial reconciliation, and human approval. It is an MVP for synthetic financial transactions, not a production banking system.
+
+**Verification snapshot (December 16, 2026):** 34/34 agent regression tests passed inside Docker; both application images built successfully; 500/500 PaySim source records passed the CSV integrity checks; fresh PostgreSQL initialization and restricted database permissions were verified. Live end-to-end recovery was demonstrated previously. A fresh end-to-end run with newly configured external credentials has not yet been verified.
+
+## Quick navigation
+
+[How it works](#1-how-the-system-works) · [Prerequisites](#2-prerequisites) · [Configuration](#3-configure-the-local-environment) · [Build and start](#4-build-and-start) · [Demo](#5-run-the-ai-agent) · [PaySim data](#6-paysim-data) · [Testing](#7-testing-repository-layout-and-shutdown) · [Known limitations](#8-security-and-known-limitations)
 
 ## 1. How the system works
 
@@ -30,7 +36,14 @@ Conflicting evidence, unauthorized approval, duplicate recovery, unsupported act
 - A running local n8n instance on port 5678 with the team's approval workflows and a connected Slack workspace. An independent authorized human must be available for the recovery demonstration.
 - Free localhost ports 18100–18102 and no conflicting `nexus-final` containers. Use a dedicated synthetic demonstration environment, not an existing banking database.
 
-All commands below run from the repository root. If using a fresh checkout, select the submitted branch (`nexus-005R`, unless the team supplies a different final branch). Do not copy someone else's `.env`, reuse existing production credentials, or reset existing database volumes.
+For a fresh checkout of the submission branch, once the audited changes have been pushed:
+
+```powershell
+git clone --branch nexus-007R https://github.com/1RahEsa2/Nexus-zero-x.git
+Set-Location Nexus-zero-x
+```
+
+All remaining commands run from the repository root. The stable pre-audit baseline is `d30534d`; the submission should use the subsequent audited revision of `nexus-007R`. Do not copy someone else's `.env`, reuse existing production credentials, or reset existing database volumes.
 
 ## 3. Configure the local environment
 
@@ -42,9 +55,9 @@ For a **new installation only**, run:
 if (-not (Test-Path .env)) { .\scripts\init-env.ps1 }
 ```
 
-The script generates independent random values for `FINAL_ADMIN`, `FINAL_SANDBOX`, `FINAL_PAYMENT`, `FINAL_OBSERVER`, `FINAL_AGENT`, `FINAL_WORKER`, `FINAL_LEDGER_KEY`, and `FINAL_RECOVERY_KEY`. It deliberately refuses to overwrite an existing `.env`.
+The script generates independent random values for `FINAL_ADMIN`, `FINAL_SANDBOX`, `FINAL_PAYMENT`, `FINAL_OBSERVER`, `FINAL_AGENT`, `FINAL_WORKER`, `FINAL_LEDGER_KEY`, `FINAL_RECOVERY_KEY`, and `FINAL_RECOVERY_REQUEST_KEY`. It deliberately refuses to overwrite an existing `.env`.
 
-The current initializer does not generate every integration secret. Add missing local secrets with the following block. It preserves existing non-empty values, stops on an existing empty value so it can be corrected locally, and never prints secret values:
+The initializer generates all nine required `FINAL_*` values for a new installation. It does not generate all Slack/n8n integration secrets. Add missing local secrets with the following block. It preserves existing non-empty values, stops on an existing empty value so it can be corrected locally, and never prints secret values:
 
 ```powershell
 $existing = Get-Content .env
@@ -63,7 +76,7 @@ foreach ($name in @('FINAL_RECOVERY_REQUEST_KEY','NEXUS_SLACK_BRIDGE_PASSWORD','
 }
 ```
 
-The eight original variables and `FINAL_RECOVERY_REQUEST_KEY` are required by the application/Compose. The remaining three generated variables are required for the full Slack approval workflow. `FINAL_RECOVERY_REQUEST_KEY` authorizes submitting a request, not executing recovery. The Slack bridge password must also be installed in its database role (Section 4.2). Use a password manager if generating a replacement value. Do not change existing database passwords just by editing `.env`; an initialized database requires a coordinated credential rotation.
+The nine `FINAL_*` variables are required by the application/Compose. The block also supports an older environment missing `FINAL_RECOVERY_REQUEST_KEY`. The three Slack/n8n variables are required for the full approval workflow. `FINAL_RECOVERY_REQUEST_KEY` authorizes submitting a request, not executing recovery. The Slack bridge password must also be installed in its database role (Section 4.2). Use a password manager if generating a replacement value. Do not change existing database passwords just by editing `.env`; an initialized database requires a coordinated credential rotation.
 
 ### 3.2 OpenRouter — LLM access
 
@@ -104,7 +117,7 @@ For an EU-hosted project, use the applicable regional endpoint (the team's sourc
 
 ### 3.4 Slack/n8n — external API #2 and independent human approval
 
-The application expects the team's existing approval workflows on a **local n8n instance** reachable inside Docker at `http://host.docker.internal:5678`. n8n is not automatically provisioned by this Compose project. Set up n8n using its [official installation guide](https://docs.n8n.io/hosting/), connect a dedicated Slack workspace/channel with authorized credentials using [n8n's Slack integration documentation](https://docs.n8n.io/integrations/builtin/credentials/slack/), then import the team's sanitized workflow exports or use the team's configured demonstration instance. In n8n, activate/publish workflows and use production webhook paths, not temporary test paths. Store Slack credentials in n8n's credential store, never in Git.
+The application expects the team's existing approval workflows on a **local n8n instance** reachable inside Docker at `http://host.docker.internal:5678`. n8n is not automatically provisioned by this Compose project. Set up n8n using its [official installation guide](https://docs.n8n.io/hosting/), connect a dedicated Slack workspace/channel with authorized credentials using [n8n's Slack integration documentation](https://docs.n8n.io/integrations/builtin/credentials/slack/), then import [`integrations/n8n/nexus-human-recovery-approval.json`](integrations/n8n/nexus-human-recovery-approval.json) or use the team's configured demonstration instance. Follow [`integrations/n8n/N8N_SETUP.md`](integrations/n8n/N8N_SETUP.md) for workflow-specific setup, including credential mapping and persistent Data Table configuration. In n8n, activate/publish workflows and use production webhook paths, not temporary test paths. Store Slack credentials in n8n's credential store, never in Git.
 
 Create separate Header Auth credentials in n8n using the matching locally generated values from Section 3.1. The header names and paths are fixed by the current client code:
 
@@ -122,7 +135,7 @@ The first two endpoints are for the restricted bridge. The third endpoint must n
 
 The database permits up to 24 hours for the human response and caps approved execution authorization at five minutes from that response. A PowerShell polling timeout does not itself expire the Slack request.
 
-The n8n workflow JSON exports were not present in the source archive reviewed for this documentation. The endpoint contract above is verified from the application client, but an independent fresh installation of Slack approval requires the team to provide the workflow exports or access to its configured instance. Until then, full independent reproduction of this integration is not established. Do not replace the workflows with a mock when claiming live external integration success.
+The repository includes the workflow JSON export and its setup guide. During the December 16 audit, the export parsed successfully and contained 13 nodes (3 webhook, 1 Slack, 4 Code, 3 Data Table and 2 Respond to Webhook nodes). Importing the file alone does not configure credentials, channel identities or persistent data tables. Slack/n8n worked in the team’s configured environment; an independent fresh installation with newly configured credentials has not yet been verified. Do not replace the workflow with a mock when claiming live external integration success.
 
 **Optional legacy notification:** `scripts/notify.py` uses `N8N_WEBHOOK_URL` and `NEXUS_WEBHOOK_TOKEN` for a separate notification webhook (POST `nexus-failure`, header `X-Nexus-Token`). It is not the approval bridge and is not required by the goal-driven recovery workflow. Configure it only if using that legacy notification feature.
 
@@ -139,7 +152,7 @@ docker compose -p nexus-final up -d --wait --wait-timeout 120
 docker compose -p nexus-final ps -a
 ```
 
-The databases initialize with the SQL files under `database/`. The default databases are `nexus_final_live` and `nexus_final_sandbox`. The application services use localhost-only published ports; the agent and bridge run as temporary tool containers. If a command fails, stop and inspect its output before continuing. A partially initialized database must not be treated as a successful installation. Never use `down -v` to troubleshoot.
+On first initialization of a new live database, PostgreSQL runs the mounted schema, setup script and 24 numbered security SQL files under `database/`. The sandbox database is initialized separately and receives validated clones through the recovery tooling. Existing PostgreSQL volumes do not automatically re-run initialization SQL. The `24-incident_quarantine.sql` view is included in the audited Compose configuration; it classifies parked rejections without marking a transaction completed. The default databases are `nexus_final_live` and `nexus_final_sandbox`. The application services use localhost-only published ports; the agent and bridge run as temporary tool containers. If a command fails, stop and inspect its output before continuing. A partially initialized database must not be treated as a successful installation. Never use `down -v` to troubleshoot.
 
 ### 4.2 Set the Slack bridge database password
 
@@ -278,6 +291,7 @@ The dashboard generates an on-demand HTML report. A successful recovery also req
 |---|---|
 | `data/raw/transactions_subset.csv` | 500 original PaySim simulation records |
 | `data/processed/paysim_augmented.csv` | Same 500 records with generated service, failure, tracing, idempotency and recovery metadata |
+| `data/historical-summary.json` | Historical dataset summary |
 | `scripts/augment_paysim.py` | Metadata generation |
 | `scripts/verify_dataset.py` | Offline integrity/provenance checks |
 | `scripts/load_paysim.py` | Load historical records into an authorized sandbox clone |
@@ -308,7 +322,7 @@ $project = (Get-Location).Path
 docker compose -p nexus-final run --rm -T --no-deps --entrypoint python -v "${project}\tests:/tests:ro" agent -m unittest discover -s /tests -p 'test_goal_*.py' -v
 ```
 
-The submitted configuration passed 30 tests with a maximum of 12 LLM iterations. See [TESTING.md](TESTING.md) for the distinction between mocks and live tests. The optional `python tests/api_checks.py` creates a small synthetic test transfer and must be run only on an authorized disposable test environment with no active incident.
+The audited configuration passed all **34 agent regression tests** inside Docker on December 16, 2026 (`Ran 34 tests`, `OK`; 1.095 seconds in the recorded run), with a default maximum of 12 logical LLM iterations. The Agent and shared Services images were rebuilt successfully using the locked dependencies. These regression tests do not replace live API, SQL or end-to-end integration tests. See [TESTING.md](TESTING.md) for the distinction between mocks and live tests. The optional `python tests/api_checks.py` creates a small synthetic test transfer and must be run only on an authorized disposable test environment with no active incident.
 
 ```text
 src/nexus_zero_x/agent/       Goal planning, reasoning, tools and output
@@ -318,6 +332,7 @@ database/                    Schema, roles, evidence and authorization SQL
 recovery/                    Sandbox, approval, execution and restoration
 scripts/                     Setup, dataset checks, demo and dashboard
 data/                        Raw and augmented PaySim data
+integrations/n8n/            Approval workflow export and setup guide
 tests/                       API and agent regression tests
 ```
 
@@ -335,7 +350,9 @@ Never restart an isolated Payment Service to bypass a pending/rejected incident.
 - The current MVP supports synthetic transactions and a single active processing incident. A rejected/unresolved incident requires authorized manual resolution; automated restoration after rejection is not implemented.
 - Approval polling and expiry are separate. The 24-hour no-response path was tested with a mocked `EXPIRED` response, not a real 24-hour wait. The short execution-authorization expiry was observed in live testing.
 - Sentry transaction-level correlation is not verified; operational evidence never substitutes for financial evidence.
-- The final fresh environment passed database initialization, health and restricted-permission checks; both successful recovery scenarios were demonstrated previously, not yet re-run from scratch in that fresh environment.
-- Keep `.env`, `.env.*` secrets, `runtime/`, backups, credentials, and private integration exports out of version control. Use `.env.example` only as a non-secret template; it omits the recovery-request key in the reviewed archive, which is addressed in Section 3.1.
+- Continuous background monitoring and automatic crash resumption are not implemented. The operator can invoke the orchestrator and resume the same pending incident manually using the documented commands.
+- The December 16 isolated fresh deployment verified both PostgreSQL containers were healthy, 5 public tables, 4 security tables, 3 security views (including `parked_rejections`) and 12 security functions. The agent had SELECT but not INSERT, UPDATE or DELETE on `public.transactions`; it could not execute either verified recovery function or the central dispatch function. The worker could execute the central dispatch function, but not the direct verified ledger recovery function. No permission changes were needed.
+- The fresh audit did not start the application APIs or re-run live OpenRouter, Sentry, Slack/n8n or full recovery using new credentials. Both supported recovery scenarios were demonstrated previously in the configured team environment.
+- Keep `.env`, `.env.*` secrets, `runtime/`, backups, credentials, and private integration exports out of version control. The audited `.env.example` includes the recovery-request key as a placeholder. `.gitignore` and `.dockerignore` exclude local secrets and temporary files from version control and Docker build context respectively. The preliminary tracked-file and Git-history searches returned no matches for the tested secret patterns; they were not a comprehensive secret scan.
 
-See [Architecture](ARCHITECTURE.md), [Testing](TESTING.md), and [Autonomy upgrade](AUTONOMY_UPGRADE.md). Older project reports may describe earlier configurations; this README and TESTING.md describe the final verified submission state as of December 15, 2026.
+See [Architecture](ARCHITECTURE.md), [Testing](TESTING.md), and [Autonomy upgrade](AUTONOMY_UPGRADE.md). Older project reports and TESTING.md may describe earlier configurations or test counts. This README incorporates the repository audit results of December 16, 2026; refer to TESTING.md for the historical test procedures and their scope.
