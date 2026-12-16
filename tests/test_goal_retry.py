@@ -5,7 +5,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 from langchain_core.messages import AIMessage
 from nexus_zero_x.agent.nodes import plan_incident, reason_about_incident
-from test_goal_planning import I, F, S, H, R, plan, task
+from test_goal_planning import I, F, S, H, R, plan, task, fixtures
 
 
 class GoalRetryTests(unittest.IsolatedAsyncioTestCase):
@@ -65,4 +65,24 @@ class GoalRetryTests(unittest.IsolatedAsyncioTestCase):
             result = await reason_about_incident(self.state(agent_iterations=limit - 1, task_plan=plan(task(I), task(F, I))))
         self.assertTrue(result["reasoning_failed"])
         self.assertEqual(result["agent_iterations"], limit)
+        self.assertNotIn("messages", result)
+
+    async def test_text_fallback_respects_final_turn_and_read_only(self):
+        from nexus_zero_x.core.config import get_agent_settings
+        limit = get_agent_settings().max_llm_iterations
+        for flags in ({"agent_iterations": limit - 1}, {"allow_recovery_request": False}):
+            with self.subTest(flags=flags):
+                model = self.model(AIMessage(content="<tool_call>request_recovery</tool_call>"))
+                with patch("nexus_zero_x.agent.nodes.get_llm", return_value=model):
+                    result = await reason_about_incident(self.state(
+                        task_plan=plan(task(R, F, S, H)), tool_results=fixtures(), **flags))
+                self.assertFalse(result["messages"][0].tool_calls)
+
+    async def test_wrong_structured_request_is_not_replaced_by_fallback(self):
+        bad = AIMessage(content="", tool_calls=[{"name": R, "args": {"action": "MARK_COMPLETED"}, "id": "bad", "type": "tool_call"}])
+        model = self.model(bad, bad)
+        with patch("nexus_zero_x.agent.nodes.get_llm", return_value=model):
+            result = await reason_about_incident(self.state(
+                task_plan=plan(task(R, F, S, H)), tool_results=fixtures()))
+        self.assertTrue(result["reasoning_failed"])
         self.assertNotIn("messages", result)

@@ -141,7 +141,7 @@ INVESTIGATION_SYSTEM_PROMPT = (
         "Do not repeatedly poll the approval API. "
 
         "NO_DECISION means no recorded human decision was found. "
-        "It does not mean rejection. "
+        "It does not mean rejection. " "Human approval is NOT required to REQUEST recovery. " "NO_DECISION is the expected state before a new request. " "If all financial and security request conditions are met, call request_recovery even when approval is NO_DECISION. " "Human approval is mandatory before execution only. "
 
         "APPROVED indicates a recorded Slack decision only. "
         "It does not authorize recovery execution. "

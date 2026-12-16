@@ -4,6 +4,7 @@ import unittest
 
 from nexus_zero_x.agent.planning import (
     TaskPlan, candidate_action, check_calls, parse_plan, ready_capabilities, validate_plan,
+    retain_eligible_request,
 )
 from nexus_zero_x.common.enums import AgentCapability as C, RecoveryAction
 from nexus_zero_x.core.config import AgentRuntimeSettings
@@ -151,6 +152,24 @@ class GoalPlanningTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             check_calls([{"name": S, "id": "x", "args": {"service_name": "payment"}}], {S}, r)
         check_calls([{"name": S, "id": "x", "args": {"service_name": "ledger"}}], {S}, r)
+
+    def test_retain_eligible_request_only(self):
+        previous = plan(task(R, F, S, H))
+        r = fixtures()
+        retained = retain_eligible_request(plan(), previous, r, allow_request=True)
+        self.assertEqual(ready_capabilities(retained, r), {R})
+        self.assertEqual(retain_eligible_request(plan(), plan(), r, allow_request=True)["tasks"], [])
+        self.assertEqual(retain_eligible_request(plan(), previous, r, allow_request=False)["tasks"], [])
+        for missing in (I, F, S, H):
+            incomplete = dict(r)
+            del incomplete[missing]
+            self.assertEqual(retain_eligible_request(plan(), previous, incomplete, allow_request=True)["tasks"], [])
+        for status in ("REJECTED", "CONFLICT"):
+            blocked = fixtures()
+            blocked[H]["data"]["status"] = status
+            self.assertEqual(retain_eligible_request(plan(), previous, blocked, allow_request=True)["tasks"], [])
+        r[R] = returned({"status": "FAILED"})
+        self.assertEqual(retain_eligible_request(plan(), previous, r, allow_request=True)["tasks"], [])
 
     def test_configurable_budget(self):
         s = AgentRuntimeSettings()

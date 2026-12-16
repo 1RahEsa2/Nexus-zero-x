@@ -21,13 +21,14 @@ from test_goal_planning import fixtures, plan, task, I, F, S, H, R
 
 class ScriptedLLM:
     """Provider double: plans based on actual returned evidence, then uses ready tools."""
-    def __init__(self, case, log, bound=()):
+    def __init__(self, case, log, bound=(), omit_request=False):
         self.case, self.log, self.bound = case, log, bound
+        self.omit_request = omit_request
 
     def bind_tools(self, tools):
         names = tuple(t.name for t in tools)
         self.log.append(("bound", names))
-        return ScriptedLLM(self.case, self.log, names)
+        return ScriptedLLM(self.case, self.log, names, self.omit_request)
 
     async def ainvoke(self, messages):
         system = messages[0].content
@@ -47,19 +48,21 @@ class ScriptedLLM:
                 if can_request and self.case not in ("healthy", "unsupported"):
                     tasks += [task(S, I), task(H, I), task(R, F, S, H)]
             elif can_request and self.case in ("MARK_COMPLETED", "RESTORE_MISSING_LEDGER"):
-                tasks = [task(R, F, S, H)]
+                tasks = [] if self.omit_request else [task(R, F, S, H)]
             else:
                 tasks = []
             return AIMessage(content=json.dumps(plan(*tasks)))
         if not self.bound:
             return AIMessage(content="Fixture report: recovery is never executed by the agent.")
+        if self.omit_request and self.bound == (R,):
+            return AIMessage(content="<tool_call>request_recovery</tool_call>")
         args = {S: {"service_name": "ledger"}, R: {"action": self.case}}
         calls = [{"name": name, "args": args.get(name, {}), "id": f"call-{name}", "type": "tool_call"} for name in self.bound]
         return AIMessage(content="", tool_calls=calls)
 
 
 class GoalGraphTests(unittest.IsolatedAsyncioTestCase):
-    async def exercise(self, case, *, allow_request=True):
+    async def exercise(self, case, *, allow_request=True, omit_request=False):
         log, posts = [], []
         r = fixtures("MARK_COMPLETED" if case in ("MARK_COMPLETED", "healthy") else "RESTORE_MISSING_LEDGER")
         tx = r[I]["data"]["transaction"]
@@ -98,7 +101,7 @@ class GoalGraphTests(unittest.IsolatedAsyncioTestCase):
                 posts.append(kwargs["json"])
                 return SimpleNamespace(status_code=200, json=lambda: {"request_id": 42, "status": "REQUESTED", "action": kwargs["json"]["action"]})
 
-        model = ScriptedLLM(case, log)
+        model = ScriptedLLM(case, log, omit_request=omit_request)
         snapshot = None if case == "missing" else SimpleNamespace(model_dump=lambda **kw: tx)
         with ExitStack() as stack:
             for target, replacement in {
@@ -128,6 +131,13 @@ class GoalGraphTests(unittest.IsolatedAsyncioTestCase):
                 result, posts = await self.exercise(case)
                 self.assertEqual(posts, [{"transaction_id": "fixture-1", "action": case}])
                 self.assertEqual(set(result["tool_results"]), {I, F, S, H, R})
+                self.assertEqual(result["tool_results"][R]["data"]["status"], "REQUESTED")
+
+    async def test_omitted_request_and_text_only_call(self):
+        for case in ("MARK_COMPLETED", "RESTORE_MISSING_LEDGER"):
+            with self.subTest(case=case):
+                result, posts = await self.exercise(case, omit_request=True)
+                self.assertEqual(posts, [{"transaction_id": "fixture-1", "action": case}])
                 self.assertEqual(result["tool_results"][R]["data"]["status"], "REQUESTED")
 
     async def test_non_recovery_cases(self):

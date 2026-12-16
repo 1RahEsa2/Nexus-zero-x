@@ -63,4 +63,7 @@ db_name = "nexus_final_live"
 db_user = "nexus_slack_bridge"
 [agent]
 max_llm_iterations = 12
+llm_http_timeout_seconds = 30
+llm_call_deadline_seconds = 45
+llm_max_retries = 1
 default_recovery_goal = "Investigate this financial incident and request a supported recovery only if the actual evidence permits it; otherwise report no action or manual review."

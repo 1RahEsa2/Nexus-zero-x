@@ -314,6 +314,9 @@ def get_slack_bridge_settings() -> SlackBridgeSettings:
 
 
 class AgentRuntimeSettings(RuntimeSettings):
+    llm_http_timeout_seconds: float = Field(default=_config['agent']['llm_http_timeout_seconds'], gt=0, le=120)
+    llm_call_deadline_seconds: float = Field(default=_config['agent']['llm_call_deadline_seconds'], gt=0, le=180)
+    llm_max_retries: int = Field(default=_config['agent']['llm_max_retries'], ge=0, le=2)
     recovery_goal: str = Field(default=_config["agent"]["default_recovery_goal"], min_length=1, max_length=2000)
     max_llm_iterations: int = Field(default=_config["agent"]["max_llm_iterations"], ge=3, le=32)
 

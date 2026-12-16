@@ -145,6 +145,24 @@ def ready_capabilities(plan: dict, results: dict) -> set[str]:
     return ready
 
 
+def retain_eligible_request(plan: dict, previous_plan: dict, results: dict, *, allow_request: bool) -> dict:
+    """Do not silently discard a previously planned, now eligible request.
+
+    Only retain a previously selected task after all existing readiness gates pass.
+    Never create a new request task from an unplanned model response.
+    """
+    if not allow_request or plan.get("tasks"):
+        return plan
+    if ready_capabilities(previous_plan, results) != {C.REQUEST.value}:
+        return plan
+    task = next(t for t in previous_plan["tasks"] if t["capability"] == C.REQUEST.value)
+    retained = TaskPlan.model_validate({
+        "rationale": "Retained previously planned recovery request after verified evidence; request only.",
+        "tasks": [task],
+    })
+    return validate_plan(retained, results, allow_request=allow_request)
+
+
 def parse_plan(content: Any, results: dict, *, allow_request: bool = True) -> dict:
     if not isinstance(content, str):
         raise ValueError("Planner did not return text")

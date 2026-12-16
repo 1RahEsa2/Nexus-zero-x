@@ -6,7 +6,7 @@ import json
 from langchain_core.messages import HumanMessage, SystemMessage
 from nexus_zero_x.core.config import get_agent_settings
 
-from nexus_zero_x.agent.llm import get_llm
+from nexus_zero_x.agent.llm import get_llm, invoke_with_deadline
 from nexus_zero_x.agent.tools import INVESTIGATION_TOOLS
 from nexus_zero_x.agent.repository import (
     fetch_investigation_data,
@@ -258,7 +258,7 @@ def _report_retry(stage: str, feedback: str, count: int) -> None:
 
 async def plan_incident(state: RecoveryAgentState) -> dict:
     """Generate or adapt a real dependency plan using the configured LLM."""
-    from nexus_zero_x.agent.planning import parse_plan
+    from nexus_zero_x.agent.planning import parse_plan, retain_eligible_request
     from nexus_zero_x.agent.prompts import PLANNING_SYSTEM_PROMPT
 
     results = state.get("tool_results", {})
@@ -280,7 +280,7 @@ async def plan_incident(state: RecoveryAgentState) -> dict:
         context["remaining_llm_iterations"] = maximum - count
         context["previous_validation_error"] = feedback
         try:
-            response = await get_llm().ainvoke([
+            response = await invoke_with_deadline(get_llm(), [
                 SystemMessage(content=PLANNING_SYSTEM_PROMPT + (
                     "\nReturn one JSON object, no tool calls. Keep rationale under 600 characters "
                     "and objectives under 250. Before investigation has returned, include both "
@@ -300,6 +300,10 @@ async def plan_incident(state: RecoveryAgentState) -> dict:
             if response.tool_calls or getattr(response, "invalid_tool_calls", []):
                 raise ValueError("Planner attempted a tool call")
             plan = parse_plan(response.content, results, allow_request=state.get("allow_recovery_request", True))
+            plan = retain_eligible_request(
+                plan, state.get("task_plan", {}), results,
+                allow_request=state.get("allow_recovery_request", True),
+            )
         except Exception as exc:
             feedback = _safe_validation_feedback(exc)
             # Preserve one subsequent reasoning turn, including the final-report reserve.
@@ -319,7 +323,9 @@ async def plan_incident(state: RecoveryAgentState) -> dict:
 
 async def reason_about_incident(state: RecoveryAgentState) -> dict:
     """Retain the original reason/ToolNode loop; only bind eligible planned tools."""
-    from nexus_zero_x.agent.planning import ready_capabilities, check_calls
+    from nexus_zero_x.agent.planning import ready_capabilities, check_calls, candidate_action
+    from langchain_core.messages import AIMessage
+    from uuid import uuid4
     from nexus_zero_x.common.enums import AgentCapability as C
 
     results = state.get("tool_results", {})
@@ -355,7 +361,7 @@ async def reason_about_incident(state: RecoveryAgentState) -> dict:
             llm = get_llm()
             if selected:
                 llm = llm.bind_tools(selected)
-            response = await llm.ainvoke([SystemMessage(content=prompt), *state.get("messages", [])])
+            response = await invoke_with_deadline(llm, [SystemMessage(content=prompt), *state.get("messages", [])])
         except Exception as exc:
             feedback = type(exc).__name__
             break
@@ -363,6 +369,16 @@ async def reason_about_incident(state: RecoveryAgentState) -> dict:
             calls = response.tool_calls
             if getattr(response, "invalid_tool_calls", []):
                 raise ValueError("Invalid model tool call")
+            # A previously planned request is the only ready task here. If the
+            # provider returned prose instead of a structured call, derive the
+            # request from trusted financial preflight, not from that prose.
+            # Invalid structured calls and provider exceptions still fail closed.
+            if not calls and ready == {C.REQUEST.value}:
+                action = candidate_action(results)
+                if action is not None:
+                    calls = [{"name": C.REQUEST.value, "args": {"action": action.value},
+                              "id": f"validated-request-{uuid4().hex}", "type": "tool_call"}]
+                    response = AIMessage(content="", tool_calls=calls)
             check_calls(calls, ready, results)
             if ready and not calls:
                 raise ValueError("Ready tasks were not requested")
