@@ -22,8 +22,6 @@ develop-eggs/
 env/
 venv/
 
-# Docker
-.dockerignore
 
 # IDE
 .vscode/

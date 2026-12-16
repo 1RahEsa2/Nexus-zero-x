@@ -1,0 +1,14 @@
+.git
+.env
+.env.*
+!.env.example
+.venv/
+runtime/
+__pycache__/
+**/__pycache__/
+*.pyc
+*.dump
+*.bak
+.pytest_cache/
+.vscode/
+.idea/

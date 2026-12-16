@@ -40,6 +40,7 @@
         "./database/setup.sql:/docker-entrypoint-initdb.d/99-setup.sql:ro",
         "./database/security/22-slack_approval.sql:/docker-entrypoint-initdb.d/22-slack_approval.sql:ro",
         "./database/security/23-slack_approval_functions.sql:/docker-entrypoint-initdb.d/23-slack_approval_functions.sql:ro",
+        "./database/security/24-incident_quarantine.sql:/docker-entrypoint-initdb.d/24-incident_quarantine.sql:ro"
       ],
       "networks": [
         "live"
